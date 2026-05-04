@@ -1,0 +1,748 @@
+#!/usr/bin/env python3
+"""Run `codex_ping`, capture a full log, and ship a recap to Telegram.
+
+This script is intentionally stdlib-only so it can run from cron without a
+virtualenv. It assumes the Codex CLI is installed locally and that the current
+user is already logged in.
+
+Environment variables:
+  TELEGRAM_BOT_TOKEN   Telegram bot token used to post the recap/log.
+  TELEGRAM_CHAT_ID     Target chat id (for example a private chat id or group id).
+  CODEX_PING_COMMAND   Shell command to run (default: "codex exec --skip-git-repo-check --model gpt-5.4-mini -c model_reasoning_effort=medium ping").
+  CODEX_PING_SHELL     Shell binary used for the command (default: "bash").
+  CODEX_PING_TIMEOUT   Seconds to allow the command to run (default: 7200).
+  CODEX_RPC_TIMEOUT    Seconds to allow Codex RPC inspection (default: 20).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import getpass
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+import time
+import shutil
+import queue
+import threading
+from pathlib import Path
+from typing import Any, Dict, Optional
+from urllib import error, request
+
+APP_NAME = "codex_ping_report"
+DEFAULT_COMMAND = "codex exec --skip-git-repo-check --model gpt-5.4-mini -c model_reasoning_effort=medium ping"
+DEFAULT_SHELL = "bash"
+DEFAULT_COMMAND_TIMEOUT = 2 * 60 * 60
+DEFAULT_RPC_TIMEOUT = 20
+TELEGRAM_API_BASE = "https://api.telegram.org"
+DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
+DEFAULT_CODEX_BIN = "codex"
+
+
+@dataclass(frozen=True)
+class CodexRateWindow:
+    label: str
+    used_percent: float
+    reset_at: Optional[int]
+    window_duration_mins: Optional[int] = None
+
+    @property
+    def remaining_percent(self) -> float:
+        return max(0.0, 100.0 - self.used_percent)
+
+
+@dataclass(frozen=True)
+class CodexAccountSnapshot:
+    logged_in: bool
+    requires_openai_auth: bool
+    auth_mode: Optional[str] = None
+    email: Optional[str] = None
+    plan_type: Optional[str] = None
+    auth_error: Optional[str] = None
+    rate_error: Optional[str] = None
+    primary: Optional[CodexRateWindow] = None
+    secondary: Optional[CodexRateWindow] = None
+    raw_account: Optional[Dict[str, Any]] = None
+    raw_rate_limits: Optional[Dict[str, Any]] = None
+
+    @property
+    def auth_status_label(self) -> str:
+        if self.auth_error:
+            return f"auth error: {self.auth_error}"
+        if not self.logged_in and self.requires_openai_auth:
+            return "not authenticated"
+        if self.auth_mode:
+            label = self.auth_mode
+            if self.plan_type:
+                label = f"{label} ({self.plan_type})"
+            if self.email:
+                label = f"{label} {self.email}"
+            return label
+        return "unknown"
+
+    @property
+    def auth_problem(self) -> bool:
+        return bool(self.auth_error) or (not self.logged_in and self.requires_openai_auth)
+
+
+@dataclass(frozen=True)
+class CommandRun:
+    command: str
+    shell: str
+    returncode: int
+    stdout: str
+    stderr: str
+    log_path: Path
+    started_at: datetime
+    finished_at: datetime
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--command",
+        default=os.environ.get("CODEX_PING_COMMAND", DEFAULT_COMMAND),
+        help="Shell command to run. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--shell",
+        default=os.environ.get("CODEX_PING_SHELL", DEFAULT_SHELL),
+        help="Shell binary used to run the command. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--command-timeout",
+        type=int,
+        default=int(os.environ.get("CODEX_PING_TIMEOUT", DEFAULT_COMMAND_TIMEOUT)),
+        help="Max seconds to wait for the command. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--rpc-timeout",
+        type=int,
+        default=int(os.environ.get("CODEX_RPC_TIMEOUT", DEFAULT_RPC_TIMEOUT)),
+        help="Max seconds to wait for Codex app-server. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--keep-log",
+        action="store_true",
+        help="Keep the temporary log file on disk after upload.",
+    )
+    parser.add_argument(
+        "--telegram-token",
+        default=os.environ.get("TELEGRAM_BOT_TOKEN", ""),
+        help="Telegram bot token. Default: TELEGRAM_BOT_TOKEN",
+    )
+    parser.add_argument(
+        "--telegram-chat-id",
+        default=os.environ.get("TELEGRAM_CHAT_ID", ""),
+        help="Telegram chat id. Default: TELEGRAM_CHAT_ID",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Do everything except sending Telegram messages.",
+    )
+    return parser.parse_args()
+
+
+def _strip_env_comment(value: str) -> str:
+    in_single = False
+    in_double = False
+    escaped = False
+    chars = []
+    for char in value:
+        if escaped:
+            chars.append(char)
+            escaped = False
+            continue
+        if char == "\\" and in_double:
+            escaped = True
+            continue
+        if char == "'" and not in_double:
+            in_single = not in_single
+            continue
+        if char == '"' and not in_single:
+            in_double = not in_double
+            continue
+        if char == "#" and not in_single and not in_double:
+            break
+        chars.append(char)
+    return "".join(chars).strip()
+
+
+def _parse_env_value(raw_value: str) -> str:
+    value = raw_value.strip()
+    if not value:
+        return ""
+    if value[0] == value[-1] and value[0] in {'"', "'"}:
+        body = value[1:-1]
+        if value[0] == '"':
+            return bytes(body, "utf-8").decode("unicode_escape")
+        return body
+    return _strip_env_comment(value)
+
+
+def load_env_file(path: Path, override: bool = False) -> None:
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+        if "=" not in line:
+            continue
+        key, raw_value = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        if not override and key in os.environ:
+            continue
+        os.environ[key] = _parse_env_value(raw_value)
+
+
+def load_local_env() -> None:
+    env_file = Path(os.environ.get("CODEX_PING_ENV_FILE", str(DEFAULT_ENV_FILE)))
+    load_env_file(env_file, override=False)
+
+
+def resolve_codex_binary(shell: str) -> str:
+    configured = os.environ.get("CODEX_BIN", "").strip()
+    if configured:
+        return configured
+
+    local = shutil.which(DEFAULT_CODEX_BIN)
+    if local:
+        return local
+
+    probe = subprocess.run(
+        [shell, "-lc", f"command -v {shlex.quote(DEFAULT_CODEX_BIN)}"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    resolved = probe.stdout.strip()
+    if resolved:
+        return resolved
+
+    raise FileNotFoundError(
+        "Unable to locate the codex binary. Set CODEX_BIN or ensure `codex` is on PATH."
+    )
+
+
+def build_codex_env(codex_bin: str) -> Dict[str, str]:
+    env = os.environ.copy()
+    codex_dir = str(Path(codex_bin).parent)
+    env.setdefault("HOME", str(Path.home()))
+    env.setdefault("USER", getpass.getuser())
+    env.setdefault("LOGNAME", env["USER"])
+    env.setdefault("SHELL", "/bin/bash")
+    env.setdefault("TERM", "xterm-256color")
+    env.setdefault("LANG", "C.UTF-8")
+    env.setdefault("LC_ALL", env.get("LANG", "C.UTF-8"))
+    env.setdefault("LC_CTYPE", env.get("LANG", "C.UTF-8"))
+    env.setdefault("NO_COLOR", "1")
+    existing_path = env.get("PATH", "")
+    env["PATH"] = f"{codex_dir}:{existing_path}" if existing_path else codex_dir
+    env.setdefault("NVM_BIN", codex_dir)
+    return env
+
+
+def format_timestamp(value: Optional[int]) -> str:
+    if value is None:
+        return "n/a"
+    return datetime.fromtimestamp(value).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+
+
+def format_duration(seconds: float) -> str:
+    whole_seconds = int(round(seconds))
+    prefix = "in " if whole_seconds >= 0 else "overdue by "
+    remaining = abs(whole_seconds)
+    days, remaining = divmod(remaining, 86400)
+    hours, remaining = divmod(remaining, 3600)
+    minutes, seconds = divmod(remaining, 60)
+
+    if days:
+        parts = [f"{days}d", f"{hours}h"]
+    elif hours:
+        parts = [f"{hours}h", f"{minutes}m"]
+    elif minutes:
+        parts = [f"{minutes}m", f"{seconds}s"]
+    else:
+        parts = [f"{seconds}s"]
+    return prefix + " ".join(parts)
+
+
+def format_excerpt(text: str, limit: int = 4000) -> str:
+    cleaned = text.rstrip()
+    if not cleaned:
+        return ""
+    if len(cleaned) <= limit:
+        return cleaned
+    return f"{cleaned[: limit - 20].rstrip()}\n...[truncated]"
+
+
+def line_prefix(text: str) -> str:
+    return text if text.endswith("\n") else f"{text}\n"
+
+
+def run_command(command: str, shell: str, timeout: int, log_path: Path) -> CommandRun:
+    started_at = datetime.now().astimezone()
+    shell_command = [shell, "-lc", command]
+    proc = subprocess.Popen(
+        shell_command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        timed_out = False
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        stdout, stderr = proc.communicate()
+        timed_out = True
+
+    finished_at = datetime.now().astimezone()
+    returncode = proc.returncode if proc.returncode is not None else 1
+    if timed_out:
+        returncode = 124
+        stderr = (stderr or "") + "\n[runner] command timed out\n"
+
+    with log_path.open("w", encoding="utf-8") as handle:
+        handle.write(line_prefix(f"[started] {started_at.isoformat()}"))
+        handle.write(line_prefix(f"[finished] {finished_at.isoformat()}"))
+        handle.write(line_prefix(f"[shell] {shlex.join(shell_command)}"))
+        handle.write(line_prefix(f"[returncode] {returncode}"))
+        handle.write("\n[stdout]\n")
+        handle.write(stdout or "")
+        if stdout and not stdout.endswith("\n"):
+            handle.write("\n")
+        handle.write("\n[stderr]\n")
+        handle.write(stderr or "")
+        if stderr and not stderr.endswith("\n"):
+            handle.write("\n")
+
+    return CommandRun(
+        command=command,
+        shell=shell,
+        returncode=returncode,
+        stdout=stdout or "",
+        stderr=stderr or "",
+        log_path=log_path,
+        started_at=started_at,
+        finished_at=finished_at,
+    )
+
+
+def json_rpc_request(method: str, request_id: Optional[int] = None, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {"method": method}
+    if request_id is not None:
+        payload["id"] = request_id
+    if params is not None:
+        payload["params"] = params
+    return payload
+
+
+def call_codex_app_server(timeout: int, codex_bin: str) -> Dict[str, Any]:
+    proc_env = build_codex_env(codex_bin)
+    proc = subprocess.Popen(
+        [codex_bin, "app-server"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        env=proc_env,
+    )
+    if proc.stdin is None or proc.stdout is None or proc.stderr is None:
+        proc.kill()
+        raise RuntimeError("Failed to start codex app-server I/O pipes")
+
+    responses: Dict[int, Dict[str, Any]] = {}
+    notifications: list[Dict[str, Any]] = []
+    stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
+    line_queue: queue.Queue[Optional[tuple[str, str]]] = queue.Queue()
+
+    def send(message: Dict[str, Any]) -> None:
+        proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+
+    def reader(stream, source: str) -> None:
+        for line in iter(stream.readline, ""):
+            line_queue.put((source, line))
+        line_queue.put(None)
+
+    reader_threads = [
+        threading.Thread(target=reader, args=(proc.stdout, "stdout"), daemon=True),
+        threading.Thread(target=reader, args=(proc.stderr, "stderr"), daemon=True),
+    ]
+    for thread in reader_threads:
+        thread.start()
+
+    def read_until(expected_ids: set[int], deadline: float) -> None:
+        finished_streams = 0
+        while expected_ids - responses.keys():
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            try:
+                line = line_queue.get(timeout=remaining)
+            except queue.Empty:
+                continue
+            if line is None:
+                finished_streams += 1
+                if finished_streams >= 2:
+                    break
+                continue
+            source, raw_line = line
+            if source == "stdout":
+                stdout_lines.append(raw_line)
+            else:
+                stderr_lines.append(raw_line)
+            try:
+                message = json.loads(raw_line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(message, dict):
+                continue
+            if "id" in message:
+                try:
+                    responses[int(message["id"])] = message
+                except (TypeError, ValueError):
+                    continue
+            else:
+                notifications.append(message)
+
+    try:
+        send(
+            json_rpc_request(
+                "initialize",
+                1,
+                {
+                    "clientInfo": {
+                        "name": APP_NAME,
+                        "title": "Codex Ping Report",
+                        "version": "0.1.0",
+                    },
+                    "capabilities": {},
+                },
+            )
+        )
+        read_until({1}, time.time() + timeout)
+        if 1 not in responses:
+            raise RuntimeError("codex app-server did not respond to initialize")
+
+        send(json_rpc_request("initialized", None, {}))
+        send(json_rpc_request("account/read", 2, {"refreshToken": True}))
+        send(json_rpc_request("account/rateLimits/read", 3, {}))
+        read_until({2, 3}, time.time() + timeout)
+    finally:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+        for thread in reader_threads:
+            thread.join(timeout=2)
+
+    stdout = "".join(stdout_lines)
+    stderr = "".join(stderr_lines)
+
+    error_text = None
+    if 2 not in responses or 3 not in responses:
+        missing = ", ".join(str(value) for value in sorted({2, 3} - responses.keys()))
+        error_text = f"codex app-server did not return expected responses: {missing}"
+
+    return {
+        "error": error_text,
+        "stdout": stdout,
+        "stderr": stderr,
+        "responses": responses,
+        "notifications": notifications,
+    }
+
+
+def parse_rate_window(label: str, payload: Optional[Dict[str, Any]]) -> Optional[CodexRateWindow]:
+    if not payload:
+        return None
+    used = payload.get("usedPercent")
+    if used is None:
+        return None
+    try:
+        used_percent = float(used)
+    except (TypeError, ValueError):
+        return None
+    reset_at = payload.get("resetsAt")
+    if reset_at is not None:
+        try:
+            reset_at = int(reset_at)
+        except (TypeError, ValueError):
+            reset_at = None
+    window_duration_mins = payload.get("windowDurationMins")
+    if window_duration_mins is not None:
+        try:
+            window_duration_mins = int(window_duration_mins)
+        except (TypeError, ValueError):
+            window_duration_mins = None
+    return CodexRateWindow(
+        label=label,
+        used_percent=used_percent,
+        reset_at=reset_at,
+        window_duration_mins=window_duration_mins,
+    )
+
+
+def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
+    responses = rpc_payload.get("responses", {})
+    stdout = rpc_payload.get("stdout", "")
+    stderr = rpc_payload.get("stderr", "")
+    error_text = rpc_payload.get("error")
+
+    account_response = responses.get(2, {})
+    rate_response = responses.get(3, {})
+
+    account_error = None
+    rate_error = None
+
+    account_result = account_response.get("result")
+    rate_result = rate_response.get("result")
+
+    if account_response.get("error"):
+        account_error = str(account_response["error"])
+    if rate_response.get("error"):
+        rate_error = str(rate_response["error"])
+
+    account = account_result.get("account") if isinstance(account_result, dict) else None
+    requires_auth = bool(account_result.get("requiresOpenaiAuth")) if isinstance(account_result, dict) else True
+
+    logged_in = bool(account)
+    auth_mode = account.get("type") if isinstance(account, dict) else None
+    email = account.get("email") if isinstance(account, dict) else None
+    plan_type = account.get("planType") if isinstance(account, dict) else None
+
+    primary = None
+    secondary = None
+    if isinstance(rate_result, dict):
+        rate_limits = rate_result.get("rateLimits")
+        if not isinstance(rate_limits, dict):
+            by_id = rate_result.get("rateLimitsByLimitId")
+            if isinstance(by_id, dict):
+                rate_limits = by_id.get("codex")
+        if isinstance(rate_limits, dict):
+            primary = parse_rate_window("5h", rate_limits.get("primary"))
+            secondary = parse_rate_window("weekly", rate_limits.get("secondary"))
+
+    if account_error is None and error_text and not logged_in:
+        account_error = error_text
+    if rate_error is None and error_text and not (primary or secondary):
+        rate_error = error_text
+
+    if stdout.strip() == "" and stderr.strip() and not (primary or secondary):
+        rate_error = rate_error or stderr.strip().splitlines()[-1]
+
+    return CodexAccountSnapshot(
+        logged_in=logged_in,
+        requires_openai_auth=requires_auth,
+        auth_mode=auth_mode,
+        email=email,
+        plan_type=plan_type,
+        auth_error=account_error,
+        rate_error=rate_error,
+        primary=primary,
+        secondary=secondary,
+        raw_account=account if isinstance(account, dict) else None,
+        raw_rate_limits=rate_result.get("rateLimits") if isinstance(rate_result, dict) else None,
+    )
+
+
+def format_window(window: Optional[CodexRateWindow]) -> str:
+    if window is None:
+        return "n/a"
+    reset = format_timestamp(window.reset_at)
+    reset_in = ""
+    if window.reset_at is not None:
+        reset_dt = datetime.fromtimestamp(window.reset_at).astimezone()
+        reset_in = f" ({format_duration((reset_dt - datetime.now().astimezone()).total_seconds())})"
+    if window.window_duration_mins is not None:
+        duration = f"{window.window_duration_mins}m"
+    else:
+        duration = "n/a"
+    return (
+        f"{window.label}: {window.used_percent:.1f}% used, "
+        f"{window.remaining_percent:.1f}% left, reset {reset}{reset_in}, window {duration}"
+    )
+
+
+def build_summary(run: CommandRun, snapshot: CodexAccountSnapshot) -> str:
+    lines = [
+        f"Codex ping finished at {run.finished_at.strftime('%Y-%m-%d %H:%M:%S %Z')}",
+        f"Command: {run.shell} -lc {run.command}",
+        f"Exit code: {run.returncode}",
+        f"Codex auth: {snapshot.auth_status_label}",
+    ]
+
+    if run.stdout.strip():
+        lines.append("Codex response:")
+        lines.append(format_excerpt(run.stdout))
+
+    if run.stderr.strip():
+        lines.append("Codex stderr:")
+        lines.append(format_excerpt(run.stderr))
+
+    if snapshot.auth_problem:
+        lines.append("Warning: Codex auth looks invalid, expired, or missing; check the stored login session.")
+
+    if snapshot.rate_error:
+        lines.append(f"Rate limits: unavailable ({snapshot.rate_error})")
+    else:
+        if snapshot.primary:
+            lines.append(format_window(snapshot.primary))
+        if snapshot.secondary:
+            lines.append(format_window(snapshot.secondary))
+        if not snapshot.primary and not snapshot.secondary:
+            lines.append("Rate limits: unavailable (no quota data returned)")
+
+    return "\n".join(lines)
+
+
+def telegram_post_json(token: str, method: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    url = f"{TELEGRAM_API_BASE}/bot{token}/{method}"
+    data = json.dumps(payload).encode("utf-8")
+    req = request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with request.urlopen(req, timeout=30) as resp:
+        body = resp.read().decode("utf-8", errors="replace")
+    parsed = json.loads(body)
+    if not parsed.get("ok"):
+        raise RuntimeError(f"Telegram API error on {method}: {parsed}")
+    return parsed
+
+
+def telegram_post_document(token: str, chat_id: str, caption: str, log_path: Path) -> Dict[str, Any]:
+    url = f"{TELEGRAM_API_BASE}/bot{token}/sendDocument"
+    boundary = uuid.uuid4().hex
+    crlf = b"\r\n"
+    body = bytearray()
+
+    def add_field(name: str, value: str) -> None:
+        body.extend(f"--{boundary}".encode("utf-8"))
+        body.extend(crlf)
+        body.extend(f'Content-Disposition: form-data; name="{name}"'.encode("utf-8"))
+        body.extend(crlf)
+        body.extend(crlf)
+        body.extend(value.encode("utf-8"))
+        body.extend(crlf)
+
+    def add_file(name: str, path: Path) -> None:
+        body.extend(f"--{boundary}".encode("utf-8"))
+        body.extend(crlf)
+        body.extend(
+            f'Content-Disposition: form-data; name="{name}"; filename="{path.name}"'.encode("utf-8")
+        )
+        body.extend(crlf)
+        body.extend(b"Content-Type: text/plain; charset=utf-8")
+        body.extend(crlf)
+        body.extend(crlf)
+        body.extend(path.read_bytes())
+        body.extend(crlf)
+
+    add_field("chat_id", chat_id)
+    add_field("caption", caption[:1024])
+    add_file("document", log_path)
+    body.extend(f"--{boundary}--".encode("utf-8"))
+    body.extend(crlf)
+
+    req = request.Request(
+        url,
+        data=bytes(body),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    with request.urlopen(req, timeout=60) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+    parsed = json.loads(raw)
+    if not parsed.get("ok"):
+        raise RuntimeError(f"Telegram API error on sendDocument: {parsed}")
+    return parsed
+
+
+def send_telegram_report(token: str, chat_id: str, summary: str, log_path: Path) -> None:
+    errors = []
+    try:
+        telegram_post_json(token, "sendMessage", {"chat_id": chat_id, "text": summary})
+    except Exception as exc:  # pragma: no cover - best-effort delivery path
+        errors.append(f"sendMessage failed: {exc}")
+
+    try:
+        telegram_post_document(token, chat_id, "Log completo in allegato.", log_path)
+    except Exception as exc:  # pragma: no cover - best-effort delivery path
+        errors.append(f"sendDocument failed: {exc}")
+
+    if errors:
+        raise RuntimeError("; ".join(errors))
+
+
+def main() -> int:
+    load_local_env()
+    args = parse_args()
+    telegram_enabled = bool(args.telegram_token and args.telegram_chat_id)
+    codex_bin = resolve_codex_binary(args.shell)
+
+    log_dir = Path(tempfile.gettempdir())
+    timestamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
+    log_path = log_dir / f"codex_ping-{timestamp}.log"
+
+    run = run_command(args.command, args.shell, args.command_timeout, log_path)
+    rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
+    snapshot = build_account_snapshot(rpc_payload)
+    summary = build_summary(run, snapshot)
+
+    print(summary)
+    print(f"Log: {log_path}")
+
+    if not args.dry_run and telegram_enabled:
+        try:
+            send_telegram_report(args.telegram_token, args.telegram_chat_id, summary, log_path)
+        except (OSError, error.URLError, RuntimeError, json.JSONDecodeError) as exc:
+            print(f"Telegram delivery failed: {exc}", file=sys.stderr)
+            return 1
+    elif not args.dry_run:
+        print(
+            "Telegram delivery skipped; set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to enable it.",
+            file=sys.stderr,
+        )
+
+    if not args.keep_log:
+        try:
+            log_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    return 0 if run.returncode == 0 else run.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
