@@ -12,6 +12,7 @@ Environment variables:
   CODEX_PING_SHELL     Shell binary used for the command (default: "bash").
   CODEX_PING_TIMEOUT   Seconds to allow the command to run (default: 7200).
   CODEX_RPC_TIMEOUT    Seconds to allow Codex RPC inspection (default: 20).
+  CODEX_PING_REPORT_FORMAT  Telegram/report verbosity: "minimal" or "full" (default: "minimal").
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ DEFAULT_COMMAND = "codex exec --skip-git-repo-check --model gpt-5.4-mini -c mode
 DEFAULT_SHELL = "bash"
 DEFAULT_COMMAND_TIMEOUT = 2 * 60 * 60
 DEFAULT_RPC_TIMEOUT = 20
+DEFAULT_REPORT_FORMAT = "minimal"
 TELEGRAM_API_BASE = "https://api.telegram.org"
 DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
 DEFAULT_CODEX_BIN = "codex"
@@ -146,6 +148,12 @@ def parse_args() -> argparse.Namespace:
         "--dry-run",
         action="store_true",
         help="Do everything except sending Telegram messages.",
+    )
+    parser.add_argument(
+        "--report-format",
+        choices=("minimal", "full"),
+        default=os.environ.get("CODEX_PING_REPORT_FORMAT", DEFAULT_REPORT_FORMAT),
+        help="Telegram/stdout verbosity. Default: %(default)s",
     )
     return parser.parse_args()
 
@@ -592,7 +600,22 @@ def format_window(window: Optional[CodexRateWindow]) -> str:
     )
 
 
-def build_summary(run: CommandRun, snapshot: CodexAccountSnapshot) -> str:
+def format_window_minimal(window: Optional[CodexRateWindow]) -> str:
+    if window is None:
+        return "n/a"
+    reset = format_timestamp(window.reset_at)
+    reset_in = ""
+    if window.reset_at is not None:
+        reset_dt = datetime.fromtimestamp(window.reset_at).astimezone()
+        reset_in = f" ({format_duration((reset_dt - datetime.now().astimezone()).total_seconds())})"
+    return (
+        f"📊 {window.label}\n"
+        f"   • {window.used_percent:.1f}% used · {window.remaining_percent:.1f}% left\n"
+        f"   ↻ Reset: {reset}{reset_in}"
+    )
+
+
+def build_full_summary(run: CommandRun, snapshot: CodexAccountSnapshot) -> str:
     lines = [
         f"Codex ping finished at {run.finished_at.strftime('%Y-%m-%d %H:%M:%S %Z')}",
         f"Command: {run.shell} -lc {run.command}",
@@ -622,6 +645,37 @@ def build_summary(run: CommandRun, snapshot: CodexAccountSnapshot) -> str:
             lines.append("Rate limits: unavailable (no quota data returned)")
 
     return "\n".join(lines)
+
+
+def build_minimal_summary(run: CommandRun, snapshot: CodexAccountSnapshot) -> str:
+    lines = [
+        "✨ Codex ping: ok" if run.returncode == 0 else f"❌ Codex ping: failed (exit {run.returncode})",
+        f"🔐 Login: {snapshot.auth_status_label}",
+    ]
+
+    if snapshot.auth_problem:
+        lines.append("⚠️ Auth seems invalid, expired, or missing.")
+
+    if snapshot.rate_error:
+        lines.append(f"📈 Limiti: unavailable ({snapshot.rate_error})")
+    else:
+        if snapshot.primary:
+            lines.append("")
+            lines.append(format_window_minimal(snapshot.primary))
+        if snapshot.secondary:
+            if snapshot.primary:
+                lines.append("")
+            lines.append(format_window_minimal(snapshot.secondary))
+        if not snapshot.primary and not snapshot.secondary:
+            lines.append("📈 Limiti: unavailable (no quota data returned)")
+
+    return "\n".join(lines)
+
+
+def build_summary(run: CommandRun, snapshot: CodexAccountSnapshot, report_format: str) -> str:
+    if report_format == "full":
+        return build_full_summary(run, snapshot)
+    return build_minimal_summary(run, snapshot)
 
 
 def telegram_post_json(token: str, method: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -689,17 +743,18 @@ def telegram_post_document(token: str, chat_id: str, caption: str, log_path: Pat
     return parsed
 
 
-def send_telegram_report(token: str, chat_id: str, summary: str, log_path: Path) -> None:
+def send_telegram_report(token: str, chat_id: str, summary: str, log_path: Path, report_format: str) -> None:
     errors = []
     try:
         telegram_post_json(token, "sendMessage", {"chat_id": chat_id, "text": summary})
     except Exception as exc:  # pragma: no cover - best-effort delivery path
         errors.append(f"sendMessage failed: {exc}")
 
-    try:
-        telegram_post_document(token, chat_id, "Log completo in allegato.", log_path)
-    except Exception as exc:  # pragma: no cover - best-effort delivery path
-        errors.append(f"sendDocument failed: {exc}")
+    if report_format == "full":
+        try:
+            telegram_post_document(token, chat_id, "Log completo in allegato.", log_path)
+        except Exception as exc:  # pragma: no cover - best-effort delivery path
+            errors.append(f"sendDocument failed: {exc}")
 
     if errors:
         raise RuntimeError("; ".join(errors))
@@ -718,14 +773,20 @@ def main() -> int:
     run = run_command(args.command, args.shell, args.command_timeout, log_path)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
-    summary = build_summary(run, snapshot)
+    summary = build_summary(run, snapshot, args.report_format)
 
     print(summary)
     print(f"Log: {log_path}")
 
     if not args.dry_run and telegram_enabled:
         try:
-            send_telegram_report(args.telegram_token, args.telegram_chat_id, summary, log_path)
+            send_telegram_report(
+                args.telegram_token,
+                args.telegram_chat_id,
+                summary,
+                log_path,
+                args.report_format,
+            )
         except (OSError, error.URLError, RuntimeError, json.JSONDecodeError) as exc:
             print(f"Telegram delivery failed: {exc}", file=sys.stderr)
             return 1
