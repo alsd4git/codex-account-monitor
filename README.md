@@ -2,7 +2,7 @@
 
 Template minimale in Python per:
 
-1. eseguire `codex exec --skip-git-repo-check --model gpt-5.4-mini -c model_reasoning_effort=medium ping` dentro una shell Bash;
+1. eseguire un ping Codex a basso costo dentro una shell Bash;
 2. salvare stdout/stderr in un log temporaneo;
 3. leggere da Codex il recap di autenticazione e rate limits;
 4. leggere lo stato dei crediti quando Codex lo espone;
@@ -29,7 +29,7 @@ chmod 600 .env
 Poi compila dentro `.env`:
 
 ```bash
-CODEX_PING_COMMAND='codex exec --skip-git-repo-check --model gpt-5.4-mini -c model_reasoning_effort=medium ping'
+CODEX_PING_COMMAND="codex exec --skip-git-repo-check --ignore-rules --ignore-user-config --model gpt-5.4-mini -C /tmp -c 'model_reasoning_effort=\"none\"' -c 'web_search=\"disabled\"' --disable image_generation --disable shell_tool 'Reply exactly: pong. Do not inspect files. Do not run tools.'"
 TELEGRAM_BOT_TOKEN='...'
 TELEGRAM_CHAT_ID='<chat_id>'
 CODEX_PING_REPORT_FORMAT='minimal'
@@ -68,6 +68,12 @@ Per leggere solo login, crediti e limiti senza lanciare il ping:
 ```bash
 uv run --script codex_ping_report.py --status-only --dry-run
 ```
+
+Nota operativa:
+
+- `--status-only` non lancia `codex exec`, quindi non apre la finestra delle 5h.
+- Senza `--status-only`, il ping reale apre/aggiorna la finestra delle 5h.
+- `--dry-run` evita solo l'invio Telegram; il ping reale viene comunque eseguito se non passi `--status-only`.
 
 ## Cron
 

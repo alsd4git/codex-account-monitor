@@ -8,7 +8,7 @@ user is already logged in.
 Environment variables:
   TELEGRAM_BOT_TOKEN   Telegram bot token used to post the recap/log.
   TELEGRAM_CHAT_ID     Target chat id (for example a private chat id or group id).
-  CODEX_PING_COMMAND   Shell command to run (default: "codex exec --skip-git-repo-check --model gpt-5.4-mini -c model_reasoning_effort=medium ping").
+  CODEX_PING_COMMAND   Shell command to run (default: low-cost Codex ping).
   CODEX_PING_SHELL     Shell binary used for the command (default: "bash").
   CODEX_PING_TIMEOUT   Seconds to allow the command to run (default: 7200).
   CODEX_RPC_TIMEOUT    Seconds to allow Codex RPC inspection (default: 20).
@@ -39,7 +39,13 @@ from typing import Any, Dict, Optional
 from urllib import error, request
 
 APP_NAME = "codex_ping_report"
-DEFAULT_COMMAND = "codex exec --skip-git-repo-check --model gpt-5.4-mini -c model_reasoning_effort=medium ping"
+DEFAULT_COMMAND = (
+    "codex exec --skip-git-repo-check --ignore-rules --ignore-user-config "
+    "--model gpt-5.4-mini -C /tmp "
+    "-c 'model_reasoning_effort=\"none\"' -c 'web_search=\"disabled\"' "
+    "--disable image_generation --disable shell_tool "
+    "'Reply exactly: pong. Do not inspect files. Do not run tools.'"
+)
 DEFAULT_SHELL = "bash"
 DEFAULT_COMMAND_TIMEOUT = 2 * 60 * 60
 DEFAULT_RPC_TIMEOUT = 20
