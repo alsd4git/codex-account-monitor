@@ -5,7 +5,8 @@ Template minimale in Python per:
 1. eseguire `codex exec --skip-git-repo-check --model gpt-5.4-mini -c model_reasoning_effort=medium ping` dentro una shell Bash;
 2. salvare stdout/stderr in un log temporaneo;
 3. leggere da Codex il recap di autenticazione e rate limits;
-4. inviare un recap compatto su Telegram, con il log completo solo in modalità estesa.
+4. leggere lo stato dei crediti quando Codex lo espone;
+5. inviare un recap compatto su Telegram, con il log completo solo in modalità estesa.
 
 ## Requisiti
 
@@ -32,6 +33,8 @@ CODEX_PING_COMMAND='codex exec --skip-git-repo-check --model gpt-5.4-mini -c mod
 TELEGRAM_BOT_TOKEN='...'
 TELEGRAM_CHAT_ID='<chat_id>'
 CODEX_PING_REPORT_FORMAT='minimal'
+CODEX_PRIMARY_WARN_PERCENT='90'
+CODEX_WEEKLY_WARN_PERCENT='95'
 ```
 
 Se vuoi usare un path diverso:
@@ -43,7 +46,7 @@ export CODEX_PING_ENV_FILE=/path/assoluto/al/tuo/envfile
 Se il `PATH` del cron fosse troppo povero, puoi forzare il binario:
 
 ```bash
-export CODEX_BIN=/home/dietpi/.nvm/versions/node/v24.15.0/bin/codex
+export CODEX_BIN=/path/to/codex
 ```
 
 ## Uso con `uv`
@@ -60,18 +63,37 @@ Per un test rapido senza inviare Telegram:
 uv run --script codex_ping_report.py --dry-run
 ```
 
+Per leggere solo login, crediti e limiti senza lanciare il ping:
+
+```bash
+uv run --script codex_ping_report.py --status-only --dry-run
+```
+
 ## Cron
 
-Esempio base per le `08:05`:
+Installa o aggiorna il blocco cron gestito:
+
+```bash
+uv run --script install_cron.py
+```
+
+Anteprima senza installare:
+
+```bash
+uv run --script install_cron.py --dry-run
+```
+
+Esempio manuale per le `08:00`:
 
 ```cron
-5 8 * * * cd /home/dietpi/projects/codex_ping && /home/dietpi/.local/bin/uv run --script /home/dietpi/projects/codex_ping/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 8 * * * cd /path/to/codex_ping && /path/to/uv run --script /path/to/codex_ping/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
 ```
 
 Se vuoi passare un env file diverso dal default:
 
 ```cron
-5 8 * * * cd /home/dietpi/projects/codex_ping && CODEX_PING_ENV_FILE=/path/assoluto/.env /home/dietpi/.local/bin/uv run --script /home/dietpi/projects/codex_ping/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 8 * * * cd /path/to/codex_ping && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run --script /path/to/codex_ping/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 18 * * * cd /path/to/codex_ping && /path/to/uv run --script /path/to/codex_ping/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
 ```
 
 Il report minimale è già formattato a blocchi con una sintesi leggibile in chat.
@@ -90,3 +112,10 @@ Il recap usa `codex app-server` e in particolare:
 - `account/rateLimits/read`
 
 Questo evita di parsare output testuale fragile del TUI e segnala anche i casi in cui il login sembra scaduto o non valido.
+Quando disponibile, lo stesso payload include anche `credits`; alcuni piani espongono solo lo stato dei crediti e non un saldo numerico.
+
+## Security
+
+- Non committare `.env`, token Telegram, chat id personali o output dei log.
+- Usa `TELEGRAM_CHAT_ID` solo per chat o gruppi esplicitamente autorizzati.
+- Evita comandi arbitrari via Telegram: aggiungi solo azioni esplicite e validate.

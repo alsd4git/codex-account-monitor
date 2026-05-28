@@ -13,6 +13,8 @@ Environment variables:
   CODEX_PING_TIMEOUT   Seconds to allow the command to run (default: 7200).
   CODEX_RPC_TIMEOUT    Seconds to allow Codex RPC inspection (default: 20).
   CODEX_PING_REPORT_FORMAT  Telegram/report verbosity: "minimal" or "full" (default: "minimal").
+  CODEX_PRIMARY_WARN_PERCENT  Warn when the 5h window reaches this usage percent (default: 90).
+  CODEX_WEEKLY_WARN_PERCENT   Warn when the weekly window reaches this usage percent (default: 95).
 """
 
 from __future__ import annotations
@@ -42,6 +44,8 @@ DEFAULT_SHELL = "bash"
 DEFAULT_COMMAND_TIMEOUT = 2 * 60 * 60
 DEFAULT_RPC_TIMEOUT = 20
 DEFAULT_REPORT_FORMAT = "minimal"
+DEFAULT_PRIMARY_WARN_PERCENT = 90.0
+DEFAULT_WEEKLY_WARN_PERCENT = 95.0
 TELEGRAM_API_BASE = "https://api.telegram.org"
 DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
 DEFAULT_CODEX_BIN = "codex"
@@ -60,6 +64,13 @@ class CodexRateWindow:
 
 
 @dataclass(frozen=True)
+class CodexCredits:
+    has_credits: Optional[bool]
+    unlimited: Optional[bool]
+    balance: Optional[float]
+
+
+@dataclass(frozen=True)
 class CodexAccountSnapshot:
     logged_in: bool
     requires_openai_auth: bool
@@ -70,6 +81,7 @@ class CodexAccountSnapshot:
     rate_error: Optional[str] = None
     primary: Optional[CodexRateWindow] = None
     secondary: Optional[CodexRateWindow] = None
+    credits: Optional[CodexCredits] = None
     raw_account: Optional[Dict[str, Any]] = None
     raw_rate_limits: Optional[Dict[str, Any]] = None
 
@@ -150,10 +162,27 @@ def parse_args() -> argparse.Namespace:
         help="Do everything except sending Telegram messages.",
     )
     parser.add_argument(
+        "--status-only",
+        action="store_true",
+        help="Read auth, credits, and limits without running the Codex ping command.",
+    )
+    parser.add_argument(
         "--report-format",
         choices=("minimal", "full"),
         default=os.environ.get("CODEX_PING_REPORT_FORMAT", DEFAULT_REPORT_FORMAT),
         help="Telegram/stdout verbosity. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--primary-warn-percent",
+        type=float,
+        default=float(os.environ.get("CODEX_PRIMARY_WARN_PERCENT", DEFAULT_PRIMARY_WARN_PERCENT)),
+        help="Warn when the 5h usage reaches this percent. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--weekly-warn-percent",
+        type=float,
+        default=float(os.environ.get("CODEX_WEEKLY_WARN_PERCENT", DEFAULT_WEEKLY_WARN_PERCENT)),
+        help="Warn when the weekly usage reaches this percent. Default: %(default)s",
     )
     return parser.parse_args()
 
@@ -353,6 +382,25 @@ def run_command(command: str, shell: str, timeout: int, log_path: Path) -> Comma
     )
 
 
+def status_only_run(log_path: Path) -> CommandRun:
+    now = datetime.now().astimezone()
+    with log_path.open("w", encoding="utf-8") as handle:
+        handle.write(line_prefix(f"[started] {now.isoformat()}"))
+        handle.write(line_prefix(f"[finished] {now.isoformat()}"))
+        handle.write(line_prefix("[mode] status-only"))
+        handle.write(line_prefix("[returncode] 0"))
+    return CommandRun(
+        command="status-only",
+        shell="n/a",
+        returncode=0,
+        stdout="",
+        stderr="",
+        log_path=log_path,
+        started_at=now,
+        finished_at=now,
+    )
+
+
 def json_rpc_request(method: str, request_id: Optional[int] = None, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     payload: Dict[str, Any] = {"method": method}
     if request_id is not None:
@@ -519,6 +567,23 @@ def parse_rate_window(label: str, payload: Optional[Dict[str, Any]]) -> Optional
     )
 
 
+def parse_credits(payload: Optional[Dict[str, Any]]) -> Optional[CodexCredits]:
+    if not isinstance(payload, dict):
+        return None
+    raw_balance = payload.get("balance")
+    balance = None
+    if raw_balance is not None:
+        try:
+            balance = float(raw_balance)
+        except (TypeError, ValueError):
+            balance = None
+    return CodexCredits(
+        has_credits=payload.get("hasCredits") if isinstance(payload.get("hasCredits"), bool) else None,
+        unlimited=payload.get("unlimited") if isinstance(payload.get("unlimited"), bool) else None,
+        balance=balance,
+    )
+
+
 def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
     responses = rpc_payload.get("responses", {})
     stdout = rpc_payload.get("stdout", "")
@@ -549,6 +614,7 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
 
     primary = None
     secondary = None
+    credits = None
     if isinstance(rate_result, dict):
         rate_limits = rate_result.get("rateLimits")
         if not isinstance(rate_limits, dict):
@@ -558,6 +624,7 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
         if isinstance(rate_limits, dict):
             primary = parse_rate_window("5h", rate_limits.get("primary"))
             secondary = parse_rate_window("weekly", rate_limits.get("secondary"))
+            credits = parse_credits(rate_limits.get("credits"))
 
     if account_error is None and error_text and not logged_in:
         account_error = error_text
@@ -577,6 +644,7 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
         rate_error=rate_error,
         primary=primary,
         secondary=secondary,
+        credits=credits,
         raw_account=account if isinstance(account, dict) else None,
         raw_rate_limits=rate_result.get("rateLimits") if isinstance(rate_result, dict) else None,
     )
@@ -600,6 +668,51 @@ def format_window(window: Optional[CodexRateWindow]) -> str:
     )
 
 
+def format_credits(credits: Optional[CodexCredits]) -> str:
+    if credits is None:
+        return "Crediti: unavailable"
+    if credits.unlimited:
+        return "Crediti: unlimited"
+    if credits.balance is not None:
+        return f"Crediti: {credits.balance:g} residui"
+    if credits.has_credits:
+        return "Crediti: disponibili, saldo non esposto da Codex"
+    if credits.has_credits is False:
+        return "Crediti: non disponibili"
+    return "Crediti: stato sconosciuto"
+
+
+def build_alerts(
+    snapshot: CodexAccountSnapshot,
+    primary_warn_percent: float,
+    weekly_warn_percent: float,
+) -> list[str]:
+    alerts = []
+    if snapshot.auth_problem:
+        alerts.append("Auth invalid, expired, or missing. Run `codex login` on the host.")
+    if snapshot.primary and snapshot.primary.used_percent >= primary_warn_percent:
+        alerts.append(
+            f"5h usage is high: {snapshot.primary.used_percent:.1f}% usato "
+            f"(soglia {primary_warn_percent:.1f}%)."
+        )
+    if snapshot.secondary and snapshot.secondary.used_percent >= weekly_warn_percent:
+        alerts.append(
+            f"Weekly usage is high: {snapshot.secondary.used_percent:.1f}% usato "
+            f"(soglia {weekly_warn_percent:.1f}%)."
+        )
+    return alerts
+
+
+def format_alert_minimal(alert: str) -> str:
+    if alert.startswith("Auth "):
+        return "⚠️ Auth scaduta o non valida. Esegui `codex login` sull'host."
+    if alert.startswith("5h usage is high:"):
+        return "⚠️ Uso 5h alto: " + alert.split(": ", 1)[1]
+    if alert.startswith("Weekly usage is high:"):
+        return "⚠️ Uso settimanale alto: " + alert.split(": ", 1)[1]
+    return f"⚠️ {alert}"
+
+
 def format_window_minimal(window: Optional[CodexRateWindow]) -> str:
     if window is None:
         return "n/a"
@@ -610,18 +723,21 @@ def format_window_minimal(window: Optional[CodexRateWindow]) -> str:
         reset_in = f" ({format_duration((reset_dt - datetime.now().astimezone()).total_seconds())})"
     return (
         f"📊 {window.label}\n"
-        f"   • {window.used_percent:.1f}% used · {window.remaining_percent:.1f}% left\n"
+        f"   • {window.used_percent:.1f}% usato · {window.remaining_percent:.1f}% residuo\n"
         f"   ↻ Reset: {reset}{reset_in}"
     )
 
 
-def build_full_summary(run: CommandRun, snapshot: CodexAccountSnapshot) -> str:
+def build_full_summary(run: CommandRun, snapshot: CodexAccountSnapshot, alerts: list[str]) -> str:
     lines = [
-        f"Codex ping finished at {run.finished_at.strftime('%Y-%m-%d %H:%M:%S %Z')}",
-        f"Command: {run.shell} -lc {run.command}",
+        f"Codex report finished at {run.finished_at.strftime('%Y-%m-%d %H:%M:%S %Z')}",
         f"Exit code: {run.returncode}",
         f"Codex auth: {snapshot.auth_status_label}",
     ]
+    if run.command == "status-only":
+        lines.insert(1, "Mode: status-only")
+    else:
+        lines.insert(1, f"Command: {run.shell} -lc {run.command}")
 
     if run.stdout.strip():
         lines.append("Codex response:")
@@ -631,12 +747,15 @@ def build_full_summary(run: CommandRun, snapshot: CodexAccountSnapshot) -> str:
         lines.append("Codex stderr:")
         lines.append(format_excerpt(run.stderr))
 
-    if snapshot.auth_problem:
-        lines.append("Warning: Codex auth looks invalid, expired, or missing; check the stored login session.")
+    if alerts:
+        lines.append("Alerts:")
+        lines.extend(f"- {alert}" for alert in alerts)
 
     if snapshot.rate_error:
         lines.append(f"Rate limits: unavailable ({snapshot.rate_error})")
     else:
+        if snapshot.credits:
+            lines.append(format_credits(snapshot.credits))
         if snapshot.primary:
             lines.append(format_window(snapshot.primary))
         if snapshot.secondary:
@@ -647,18 +766,22 @@ def build_full_summary(run: CommandRun, snapshot: CodexAccountSnapshot) -> str:
     return "\n".join(lines)
 
 
-def build_minimal_summary(run: CommandRun, snapshot: CodexAccountSnapshot) -> str:
+def build_minimal_summary(run: CommandRun, snapshot: CodexAccountSnapshot, alerts: list[str]) -> str:
+    title = "Codex status" if run.command == "status-only" else "Codex ping"
     lines = [
-        "✨ Codex ping: ok" if run.returncode == 0 else f"❌ Codex ping: failed (exit {run.returncode})",
+        f"✨ {title}: ok" if run.returncode == 0 else f"❌ {title}: failed (exit {run.returncode})",
         f"🔐 Login: {snapshot.auth_status_label}",
     ]
 
-    if snapshot.auth_problem:
-        lines.append("⚠️ Auth seems invalid, expired, or missing.")
+    if alerts:
+        lines.append("")
+        lines.extend(format_alert_minimal(alert) for alert in alerts)
 
     if snapshot.rate_error:
         lines.append(f"📈 Limiti: unavailable ({snapshot.rate_error})")
     else:
+        if snapshot.credits:
+            lines.append(f"💳 {format_credits(snapshot.credits).removeprefix('Crediti: ')}")
         if snapshot.primary:
             lines.append("")
             lines.append(format_window_minimal(snapshot.primary))
@@ -672,10 +795,15 @@ def build_minimal_summary(run: CommandRun, snapshot: CodexAccountSnapshot) -> st
     return "\n".join(lines)
 
 
-def build_summary(run: CommandRun, snapshot: CodexAccountSnapshot, report_format: str) -> str:
+def build_summary(
+    run: CommandRun,
+    snapshot: CodexAccountSnapshot,
+    report_format: str,
+    alerts: list[str],
+) -> str:
     if report_format == "full":
-        return build_full_summary(run, snapshot)
-    return build_minimal_summary(run, snapshot)
+        return build_full_summary(run, snapshot, alerts)
+    return build_minimal_summary(run, snapshot, alerts)
 
 
 def telegram_post_json(token: str, method: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -767,13 +895,14 @@ def main() -> int:
     codex_bin = resolve_codex_binary(args.shell)
 
     log_dir = Path(tempfile.gettempdir())
-    timestamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
+    timestamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f")
     log_path = log_dir / f"codex_ping-{timestamp}.log"
 
-    run = run_command(args.command, args.shell, args.command_timeout, log_path)
+    run = status_only_run(log_path) if args.status_only else run_command(args.command, args.shell, args.command_timeout, log_path)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
-    summary = build_summary(run, snapshot, args.report_format)
+    alerts = build_alerts(snapshot, args.primary_warn_percent, args.weekly_warn_percent)
+    summary = build_summary(run, snapshot, args.report_format, alerts)
 
     print(summary)
     print(f"Log: {log_path}")
