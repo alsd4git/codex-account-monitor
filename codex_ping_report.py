@@ -8,6 +8,7 @@ user is already logged in.
 Environment variables:
   TELEGRAM_BOT_TOKEN   Telegram bot token used to post the recap/log.
   TELEGRAM_CHAT_ID     Target chat id (for example a private chat id or group id).
+  TELEGRAM_ALLOWED_USER_IDS  Comma-separated or JSON list of Telegram user ids allowed to use --listen.
   CODEX_PING_COMMAND   Shell command to run (default: low-cost Codex ping).
   CODEX_PING_SHELL     Shell binary used for the command (default: "bash").
   CODEX_PING_TIMEOUT   Seconds to allow the command to run (default: 7200).
@@ -59,6 +60,7 @@ DEFAULT_WEEKLY_WARN_PERCENT = 95.0
 TELEGRAM_API_BASE = "https://api.telegram.org"
 DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
 DEFAULT_CODEX_BIN = "codex"
+DEFAULT_TELEGRAM_POLL_TIMEOUT = 30
 
 
 @dataclass(frozen=True)
@@ -170,6 +172,32 @@ def parse_args() -> argparse.Namespace:
         "--dry-run",
         action="store_true",
         help="Do everything except sending Telegram messages.",
+    )
+    parser.add_argument(
+        "--listen",
+        action="store_true",
+        help="Listen for Telegram bot commands instead of running a one-shot report.",
+    )
+    parser.add_argument(
+        "--listen-once",
+        action="store_true",
+        help="Poll Telegram once and exit. Useful for smoke tests.",
+    )
+    parser.add_argument(
+        "--telegram-poll-timeout",
+        type=int,
+        default=int(os.environ.get("TELEGRAM_POLL_TIMEOUT", DEFAULT_TELEGRAM_POLL_TIMEOUT)),
+        help="Telegram getUpdates long-poll timeout in seconds. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--telegram-allowed-user-ids",
+        default=os.environ.get("TELEGRAM_ALLOWED_USER_IDS", ""),
+        help="Comma-separated or JSON list of Telegram user ids allowed to use --listen.",
+    )
+    parser.add_argument(
+        "--telegram-replay-updates",
+        action="store_true",
+        help="Process pending Telegram updates on listener start instead of skipping old messages.",
     )
     parser.add_argument(
         "--status-only",
@@ -898,21 +926,169 @@ def send_telegram_report(token: str, chat_id: str, summary: str, log_path: Path,
         raise RuntimeError("; ".join(errors))
 
 
-def main() -> int:
-    load_local_env()
-    args = parse_args()
-    telegram_enabled = bool(args.telegram_token and args.telegram_chat_id)
-    codex_bin = resolve_codex_binary(args.shell)
+def telegram_get_updates(token: str, offset: Optional[int], timeout: int) -> list[Dict[str, Any]]:
+    payload: Dict[str, Any] = {
+        "timeout": timeout,
+        "allowed_updates": ["message"],
+    }
+    if offset is not None:
+        payload["offset"] = offset
+    response = telegram_post_json(token, "getUpdates", payload)
+    result = response.get("result", [])
+    return result if isinstance(result, list) else []
 
-    log_dir = Path(tempfile.gettempdir())
+
+def parse_allowed_user_ids(raw_value: str, fallback_chat_id: str) -> set[int]:
+    raw_value = raw_value.strip()
+    values: list[Any]
+    if raw_value:
+        try:
+            parsed = json.loads(raw_value)
+        except json.JSONDecodeError:
+            values = [item.strip() for item in raw_value.split(",")]
+        else:
+            values = parsed if isinstance(parsed, list) else [parsed]
+    elif fallback_chat_id.strip().lstrip("-").isdigit():
+        values = [fallback_chat_id.strip()]
+    else:
+        values = []
+
+    allowed = set()
+    for value in values:
+        try:
+            allowed.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return allowed
+
+
+def telegram_help_text() -> str:
+    return "\n".join(
+        [
+            "Comandi disponibili:",
+            "/status - legge login, crediti e limiti senza aprire la finestra 5h",
+            "/ping - esegue il ping reale e apre/aggiorna la finestra 5h",
+            "/fullstatus - come /status, ma con report completo",
+            "/fullping - come /ping, ma con report completo",
+            "/help - mostra questo messaggio",
+        ]
+    )
+
+
+def make_log_path() -> Path:
     timestamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f")
-    log_path = log_dir / f"codex_ping-{timestamp}.log"
+    return Path(tempfile.gettempdir()) / f"codex_ping-{timestamp}.log"
 
-    run = status_only_run(log_path) if args.status_only else run_command(args.command, args.shell, args.command_timeout, log_path)
+
+def run_report(args: argparse.Namespace, status_only: bool, report_format: str) -> tuple[str, Path, int]:
+    codex_bin = resolve_codex_binary(args.shell)
+    log_path = make_log_path()
+    run = status_only_run(log_path) if status_only else run_command(args.command, args.shell, args.command_timeout, log_path)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
     alerts = build_alerts(snapshot, args.primary_warn_percent, args.weekly_warn_percent)
-    summary = build_summary(run, snapshot, args.report_format, alerts)
+    summary = build_summary(run, snapshot, report_format, alerts)
+    return summary, log_path, 0 if run.returncode == 0 else run.returncode
+
+
+def cleanup_log(log_path: Path, keep_log: bool) -> None:
+    if keep_log:
+        return
+    try:
+        log_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def handle_telegram_message(args: argparse.Namespace, message: Dict[str, Any], allowed_user_ids: set[int]) -> None:
+    sender = message.get("from") if isinstance(message.get("from"), dict) else {}
+    sender_id = sender.get("id")
+    chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
+    chat_id = chat.get("id")
+    text = str(message.get("text") or "").strip()
+
+    if not isinstance(sender_id, int) or sender_id not in allowed_user_ids:
+        print(f"Rejected Telegram message from unauthorized user id: {sender_id}", file=sys.stderr)
+        return
+    if chat_id is None:
+        print("Rejected Telegram message without chat id", file=sys.stderr)
+        return
+
+    command = text.split(maxsplit=1)[0].split("@", 1)[0].lower()
+    if command in {"/start", "/help"}:
+        telegram_post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": telegram_help_text()})
+        return
+
+    commands = {
+        "/status": (True, "minimal"),
+        "/limits": (True, "minimal"),
+        "/ping": (False, "minimal"),
+        "/fullstatus": (True, "full"),
+        "/fullping": (False, "full"),
+    }
+    if command not in commands:
+        telegram_post_json(
+            args.telegram_token,
+            "sendMessage",
+            {"chat_id": chat_id, "text": f"Comando non riconosciuto.\n\n{telegram_help_text()}"},
+        )
+        return
+
+    status_only, report_format = commands[command]
+    summary, log_path, exit_code = run_report(args, status_only=status_only, report_format=report_format)
+    try:
+        send_telegram_report(args.telegram_token, str(chat_id), summary, log_path, report_format)
+    finally:
+        cleanup_log(log_path, args.keep_log)
+    if exit_code != 0:
+        print(f"Telegram command {command} finished with exit code {exit_code}", file=sys.stderr)
+
+
+def run_telegram_listener(args: argparse.Namespace) -> int:
+    if not args.telegram_token:
+        print("Telegram listener requires TELEGRAM_BOT_TOKEN.", file=sys.stderr)
+        return 1
+    allowed_user_ids = parse_allowed_user_ids(args.telegram_allowed_user_ids, args.telegram_chat_id)
+    if not allowed_user_ids:
+        print("Telegram listener requires TELEGRAM_ALLOWED_USER_IDS or numeric TELEGRAM_CHAT_ID.", file=sys.stderr)
+        return 1
+
+    offset = None
+    if not args.telegram_replay_updates:
+        updates = telegram_get_updates(args.telegram_token, None, 0)
+        update_ids = [update.get("update_id") for update in updates if isinstance(update.get("update_id"), int)]
+        if update_ids:
+            offset = max(update_ids) + 1
+
+    print(f"Listening for Telegram commands from user ids: {sorted(allowed_user_ids)}")
+    while True:
+        try:
+            updates = telegram_get_updates(args.telegram_token, offset, args.telegram_poll_timeout)
+            for update in updates:
+                update_id = update.get("update_id")
+                if isinstance(update_id, int):
+                    offset = update_id + 1
+                message = update.get("message")
+                if isinstance(message, dict):
+                    handle_telegram_message(args, message, allowed_user_ids)
+        except KeyboardInterrupt:
+            print("Telegram listener stopped.")
+            return 0
+        except Exception as exc:  # pragma: no cover - long-running operational path
+            print(f"Telegram listener error: {exc}", file=sys.stderr)
+            time.sleep(5)
+        if args.listen_once:
+            return 0
+
+
+def main() -> int:
+    load_local_env()
+    args = parse_args()
+    if args.listen:
+        return run_telegram_listener(args)
+
+    telegram_enabled = bool(args.telegram_token and args.telegram_chat_id)
+    summary, log_path, exit_code = run_report(args, status_only=args.status_only, report_format=args.report_format)
 
     print(summary)
     print(f"Log: {log_path}")
@@ -935,13 +1111,9 @@ def main() -> int:
             file=sys.stderr,
         )
 
-    if not args.keep_log:
-        try:
-            log_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+    cleanup_log(log_path, args.keep_log)
 
-    return 0 if run.returncode == 0 else run.returncode
+    return exit_code
 
 
 if __name__ == "__main__":

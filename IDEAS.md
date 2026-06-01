@@ -71,3 +71,12 @@ Quando serve, si può aggiungere:
 
 - il ping delle `13:00`
 - il trigger dinamico dopo il reset settimanale
+
+## Note sui costi del ping
+
+Confronto manuale fatto il 2026-05-28 usando `codex exec --json`:
+
+- comando storico: `10816` input token, `49` output token, `42` reasoning output token
+- comando minimo attuale: `5304` input token, `5` output token, `0` reasoning output token
+
+Il vecchio output testuale `tokens used` non e' direttamente confrontabile con il breakdown JSON, perche' non espone input/cached/reasoning separati.

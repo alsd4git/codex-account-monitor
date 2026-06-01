@@ -32,6 +32,7 @@ Poi compila dentro `.env`:
 CODEX_PING_COMMAND="codex exec --skip-git-repo-check --ignore-rules --ignore-user-config --model gpt-5.4-mini -C /tmp -c 'model_reasoning_effort=\"none\"' -c 'model_reasoning_summary=\"none\"' -c 'web_search=\"disabled\"' --disable image_generation --disable shell_tool --disable apps --disable plugins --disable multi_agent --disable browser_use --disable browser_use_external --disable computer_use --disable tool_call_mcp_elicitation --disable goals --disable hooks --disable plugin_sharing --disable workspace_dependencies 'Reply exactly: pong. Do not inspect files. Do not run tools.'"
 TELEGRAM_BOT_TOKEN='...'
 TELEGRAM_CHAT_ID='<chat_id>'
+TELEGRAM_ALLOWED_USER_IDS='[123456789]'
 CODEX_PING_REPORT_FORMAT='minimal'
 CODEX_PRIMARY_WARN_PERCENT='90'
 CODEX_WEEKLY_WARN_PERCENT='95'
@@ -109,6 +110,41 @@ Per il report completo invece:
 ```bash
 CODEX_PING_REPORT_FORMAT=full uv run --script codex_ping_report.py
 ```
+
+## Listener Telegram
+
+Puoi avviare un listener Telegram con:
+
+```bash
+uv run --script codex_ping_report.py --listen
+```
+
+Comandi supportati:
+
+- `/status` legge login, crediti e limiti senza aprire la finestra 5h.
+- `/ping` esegue il ping reale e apre/aggiorna la finestra 5h.
+- `/fullstatus` e `/fullping` inviano il report completo.
+- `/help` mostra i comandi.
+
+Testo per BotFather con `/setcommands`:
+
+```text
+status - Legge login, crediti e limiti senza aprire la finestra 5h
+ping - Esegue il ping reale e apre/aggiorna la finestra 5h
+fullstatus - Invia il report completo senza ping
+fullping - Esegue il ping reale e invia il report completo
+help - Mostra i comandi disponibili
+```
+
+Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi cron e run manuali possono continuare a spedire messaggi. Evita pero' di avviare due listener o un webhook sullo stesso bot, perche' si contenderebbero gli update.
+
+Per una prova veloce:
+
+```bash
+nohup uv run --script codex_ping_report.py --listen >> /tmp/codex_ping.listener.log 2>&1 &
+```
+
+Per un servizio permanente, `systemd --user` e' piu' affidabile di `nohup`, ma per iniziare `nohup` basta.
 
 ## Cosa legge da Codex
 
