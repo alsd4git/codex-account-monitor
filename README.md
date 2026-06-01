@@ -144,7 +144,46 @@ Per una prova veloce:
 nohup uv run --script codex_ping_report.py --listen >> /tmp/codex_ping.listener.log 2>&1 &
 ```
 
-Per un servizio permanente, `systemd --user` e' piu' affidabile di `nohup`, ma per iniziare `nohup` basta.
+Per un servizio permanente, `systemd --user` e' piu' affidabile di `nohup`.
+
+## systemd user service
+
+Il listener puo' essere installato come servizio dell'utente corrente. Continua a caricare `.env` dalla directory del clone, perche' lo script legge automaticamente il file accanto a `codex_ping_report.py`.
+
+Anteprima della unit generata:
+
+```bash
+uv run --script install_systemd_user.py --dry-run
+```
+
+Installa, abilita e avvia il servizio:
+
+```bash
+uv run --script install_systemd_user.py
+```
+
+Installa e abilita senza avviare subito:
+
+```bash
+uv run --script install_systemd_user.py --no-start
+```
+
+Comandi utili:
+
+```bash
+systemctl --user status codex-ping-bot.service
+systemctl --user restart codex-ping-bot.service
+systemctl --user stop codex-ping-bot.service
+journalctl --user -u codex-ping-bot.service -f
+```
+
+Per far partire i servizi user anche dopo un reboot senza login interattivo, abilita il lingering per l'utente:
+
+```bash
+loginctl enable-linger "$USER"
+```
+
+Se `systemctl --user` non trova il bus utente in una sessione SSH minimale, rientra via SSH oppure verifica che `XDG_RUNTIME_DIR` punti a `/run/user/$(id -u)`.
 
 ## Cosa legge da Codex
 

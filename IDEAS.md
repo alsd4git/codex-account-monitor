@@ -53,6 +53,8 @@ Tradeoff:
 
 Per i job fissi, `cron` va bene.
 
+Per il listener Telegram, `systemd --user` e' la strada pulita: mantiene un solo processo in ascolto, fa restart automatico e centralizza i log in journald.
+
 Per i job dinamici, `systemd` è più adatto perché:
 
 - gestisce meglio uno scheduling one-shot programmato a runtime
