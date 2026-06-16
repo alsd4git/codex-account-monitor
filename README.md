@@ -185,6 +185,39 @@ loginctl enable-linger "$USER"
 
 Se `systemctl --user` non trova il bus utente in una sessione SSH minimale, rientra via SSH oppure verifica che `XDG_RUNTIME_DIR` punti a `/run/user/$(id -u)`.
 
+## Codex remote-control
+
+`codex remote-control` puo' essere tenuto su con un servizio `systemd --user` separato dal bot Telegram.
+
+Anteprima della unit:
+
+```bash
+uv run --script install_codex_remote_control_systemd_user.py --dry-run
+```
+
+Installa, abilita e avvia:
+
+```bash
+uv run --script install_codex_remote_control_systemd_user.py
+```
+
+Comandi utili:
+
+```bash
+systemctl --user status codex-remote-control.service
+systemctl --user restart codex-remote-control.service
+systemctl --user stop codex-remote-control.service
+journalctl --user -u codex-remote-control.service -f
+```
+
+La unit avvia `codex remote-control` tramite:
+
+```bash
+/bin/bash -lc 'exec codex remote-control'
+```
+
+Questo evita di fissare il path npm assoluto del binario, quindi resta piu' robusto se aggiorni Codex o cambi installazione Node. Se `remote-control` segnala socket gia' in uso o connessione in errore, ferma eventuali processi manuali `codex app-server`, `codex app-server proxy` e `codex remote-control`, poi riavvia il servizio.
+
 ## Cosa legge da Codex
 
 Il recap usa `codex app-server` e in particolare:
