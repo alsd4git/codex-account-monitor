@@ -13,6 +13,7 @@ Environment variables:
   CODEX_PING_SHELL     Shell binary used for the command (default: "bash").
   CODEX_PING_TIMEOUT   Seconds to allow the command to run (default: 7200).
   CODEX_RPC_TIMEOUT    Seconds to allow Codex RPC inspection (default: 20).
+  CODEX_RESET_CREDITS_TIMEOUT  Seconds to allow Codex reset-credit inspection (default: 20).
   CODEX_PING_REPORT_FORMAT  Telegram/report verbosity: "minimal" or "full" (default: "minimal").
   CODEX_PRIMARY_WARN_PERCENT  Warn when the 5h window reaches this usage percent (default: 90).
   CODEX_WEEKLY_WARN_PERCENT   Warn when the weekly window reaches this usage percent (default: 95).
@@ -29,7 +30,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import time
 import shutil
@@ -54,13 +55,16 @@ DEFAULT_COMMAND = (
 DEFAULT_SHELL = "bash"
 DEFAULT_COMMAND_TIMEOUT = 2 * 60 * 60
 DEFAULT_RPC_TIMEOUT = 20
+DEFAULT_RESET_CREDITS_TIMEOUT = 20
 DEFAULT_REPORT_FORMAT = "minimal"
 DEFAULT_PRIMARY_WARN_PERCENT = 90.0
 DEFAULT_WEEKLY_WARN_PERCENT = 95.0
 TELEGRAM_API_BASE = "https://api.telegram.org"
+CODEX_RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
 DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
 DEFAULT_CODEX_BIN = "codex"
 DEFAULT_TELEGRAM_POLL_TIMEOUT = 30
+CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,20 @@ class CodexCredits:
 
 
 @dataclass(frozen=True)
+class CodexRateLimitResetCredit:
+    status: Optional[str]
+    granted_at: Optional[int]
+    expires_at: Optional[int]
+    title: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class CodexRateLimitResetCredits:
+    available_count: Optional[int]
+    credits: tuple[CodexRateLimitResetCredit, ...]
+
+
+@dataclass(frozen=True)
 class CodexAccountSnapshot:
     logged_in: bool
     requires_openai_auth: bool
@@ -94,6 +112,8 @@ class CodexAccountSnapshot:
     primary: Optional[CodexRateWindow] = None
     secondary: Optional[CodexRateWindow] = None
     credits: Optional[CodexCredits] = None
+    reset_credits: Optional[CodexRateLimitResetCredits] = None
+    reset_credits_error: Optional[str] = None
     raw_account: Optional[Dict[str, Any]] = None
     raw_rate_limits: Optional[Dict[str, Any]] = None
 
@@ -152,6 +172,12 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=int(os.environ.get("CODEX_RPC_TIMEOUT", DEFAULT_RPC_TIMEOUT)),
         help="Max seconds to wait for Codex app-server. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--reset-credits-timeout",
+        type=int,
+        default=int(os.environ.get("CODEX_RESET_CREDITS_TIMEOUT", DEFAULT_RESET_CREDITS_TIMEOUT)),
+        help="Max seconds to wait for Codex reset-credit lookup. Default: %(default)s",
     )
     parser.add_argument(
         "--keep-log",
@@ -337,6 +363,18 @@ def format_timestamp(value: Optional[int]) -> str:
     return datetime.fromtimestamp(value).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
+def parse_iso_timestamp(value: Any) -> Optional[int]:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    normalized = value.strip()
+    if normalized.endswith("Z"):
+        normalized = f"{normalized[:-1]}+00:00"
+    try:
+        return int(datetime.fromisoformat(normalized).timestamp())
+    except ValueError:
+        return None
+
+
 def format_duration(seconds: float) -> str:
     whole_seconds = int(round(seconds))
     prefix = "in " if whole_seconds >= 0 else "overdue by "
@@ -446,6 +484,71 @@ def json_rpc_request(method: str, request_id: Optional[int] = None, params: Opti
     if params is not None:
         payload["params"] = params
     return payload
+
+
+def load_codex_auth_tokens() -> Dict[str, str]:
+    auth_path = Path(os.environ.get("CODEX_AUTH_FILE", str(Path.home() / ".codex" / "auth.json")))
+    auth = json.loads(auth_path.read_text(encoding="utf-8"))
+    tokens = auth.get("tokens")
+    if not isinstance(tokens, dict):
+        raise RuntimeError(f"Codex auth file has no tokens object: {auth_path}")
+    access_token = tokens.get("access_token")
+    account_id = tokens.get("account_id")
+    if not isinstance(access_token, str) or not access_token:
+        raise RuntimeError(f"Codex auth file has no access_token: {auth_path}")
+    if not isinstance(account_id, str) or not account_id:
+        raise RuntimeError(f"Codex auth file has no account_id: {auth_path}")
+    return {"access_token": access_token, "account_id": account_id}
+
+
+def parse_reset_credits(payload: Dict[str, Any]) -> CodexRateLimitResetCredits:
+    raw_count = payload.get("available_count")
+    available_count = None
+    if raw_count is not None:
+        try:
+            available_count = int(raw_count)
+        except (TypeError, ValueError):
+            available_count = None
+
+    parsed_credits: list[CodexRateLimitResetCredit] = []
+    raw_credits = payload.get("credits")
+    if isinstance(raw_credits, list):
+        for item in raw_credits:
+            if not isinstance(item, dict):
+                continue
+            parsed_credits.append(
+                CodexRateLimitResetCredit(
+                    status=item.get("status") if isinstance(item.get("status"), str) else None,
+                    granted_at=parse_iso_timestamp(item.get("granted_at")),
+                    expires_at=parse_iso_timestamp(item.get("expires_at")),
+                    title=item.get("title") if isinstance(item.get("title"), str) else None,
+                )
+            )
+
+    parsed_credits.sort(key=lambda credit: credit.expires_at if credit.expires_at is not None else sys.maxsize)
+    return CodexRateLimitResetCredits(
+        available_count=available_count,
+        credits=tuple(parsed_credits),
+    )
+
+
+def fetch_reset_credits(timeout: int) -> CodexRateLimitResetCredits:
+    tokens = load_codex_auth_tokens()
+    req = request.Request(
+        CODEX_RESET_CREDITS_URL,
+        headers={
+            "Authorization": f"Bearer {tokens['access_token']}",
+            "ChatGPT-Account-ID": tokens["account_id"],
+            "OpenAI-Beta": "codex-1",
+            "originator": "Codex Desktop",
+        },
+    )
+    with request.urlopen(req, timeout=timeout) as resp:
+        body = resp.read().decode("utf-8", errors="replace")
+    payload = json.loads(body)
+    if not isinstance(payload, dict):
+        raise RuntimeError("Codex reset-credit endpoint returned a non-object payload")
+    return parse_reset_credits(payload)
 
 
 def call_codex_app_server(timeout: int, codex_bin: str) -> Dict[str, Any]:
@@ -688,6 +791,16 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
     )
 
 
+def add_reset_credits(snapshot: CodexAccountSnapshot, timeout: int) -> CodexAccountSnapshot:
+    if snapshot.auth_problem:
+        return snapshot
+    try:
+        reset_credits = fetch_reset_credits(timeout)
+    except (OSError, error.URLError, RuntimeError, json.JSONDecodeError, KeyError) as exc:
+        return replace(snapshot, reset_credits_error=str(exc))
+    return replace(snapshot, reset_credits=reset_credits, reset_credits_error=None)
+
+
 def format_window(window: Optional[CodexRateWindow]) -> str:
     if window is None:
         return "n/a"
@@ -718,6 +831,29 @@ def format_credits(credits: Optional[CodexCredits]) -> str:
     if credits.has_credits is False:
         return "Crediti: non disponibili"
     return "Crediti: stato sconosciuto"
+
+
+def format_reset_credit_detail(credit: CodexRateLimitResetCredit) -> str:
+    granted = format_timestamp(credit.granted_at)
+    expires = format_timestamp(credit.expires_at)
+    expires_in = ""
+    if credit.expires_at is not None:
+        expires_dt = datetime.fromtimestamp(credit.expires_at).astimezone()
+        expires_in = f" ({format_duration((expires_dt - datetime.now().astimezone()).total_seconds())})"
+    status = credit.status or "unknown"
+    return f"{status}: granted {granted}, expires {expires}{expires_in}"
+
+
+def format_reset_credits(reset_credits: Optional[CodexRateLimitResetCredits]) -> str:
+    if reset_credits is None:
+        return "Reset manuali: unavailable"
+    count = reset_credits.available_count
+    if count is None:
+        count = sum(1 for credit in reset_credits.credits if credit.status == "available")
+    suffix = "disponibile" if count == 1 else "disponibili"
+    lines = [f"Reset manuali: {count} {suffix}"]
+    lines.extend(f"- {format_reset_credit_detail(credit)}" for credit in reset_credits.credits)
+    return "\n".join(lines)
 
 
 def build_alerts(
@@ -766,6 +902,20 @@ def format_window_minimal(window: Optional[CodexRateWindow]) -> str:
     )
 
 
+def format_reset_credits_minimal(reset_credits: CodexRateLimitResetCredits) -> str:
+    count = reset_credits.available_count
+    if count is None:
+        count = sum(1 for credit in reset_credits.credits if credit.status == "available")
+    suffix = "disponibile" if count == 1 else "disponibili"
+    lines = [f"🔁 Reset manuali: {count} {suffix}"]
+    next_expiring = next((credit for credit in reset_credits.credits if credit.expires_at is not None), None)
+    if next_expiring:
+        expires_dt = datetime.fromtimestamp(next_expiring.expires_at).astimezone()
+        expires_in = format_duration((expires_dt - datetime.now().astimezone()).total_seconds())
+        lines.append(f"   • Prossima scadenza: {format_timestamp(next_expiring.expires_at)} ({expires_in})")
+    return "\n".join(lines)
+
+
 def build_full_summary(run: CommandRun, snapshot: CodexAccountSnapshot, alerts: list[str]) -> str:
     lines = [
         f"Codex report finished at {run.finished_at.strftime('%Y-%m-%d %H:%M:%S %Z')}",
@@ -789,11 +939,16 @@ def build_full_summary(run: CommandRun, snapshot: CodexAccountSnapshot, alerts: 
         lines.append("Alerts:")
         lines.extend(f"- {alert}" for alert in alerts)
 
+    if snapshot.credits:
+        lines.append(format_credits(snapshot.credits))
+    if snapshot.reset_credits:
+        lines.append(format_reset_credits(snapshot.reset_credits))
+    elif snapshot.reset_credits_error:
+        lines.append(f"Reset manuali: unavailable ({snapshot.reset_credits_error})")
+
     if snapshot.rate_error:
         lines.append(f"Rate limits: unavailable ({snapshot.rate_error})")
     else:
-        if snapshot.credits:
-            lines.append(format_credits(snapshot.credits))
         if snapshot.primary:
             lines.append(format_window(snapshot.primary))
         if snapshot.secondary:
@@ -815,11 +970,16 @@ def build_minimal_summary(run: CommandRun, snapshot: CodexAccountSnapshot, alert
         lines.append("")
         lines.extend(format_alert_minimal(alert) for alert in alerts)
 
+    if snapshot.credits:
+        lines.append(f"💳 {format_credits(snapshot.credits).removeprefix('Crediti: ')}")
+    if snapshot.reset_credits:
+        lines.append(format_reset_credits_minimal(snapshot.reset_credits))
+    elif snapshot.reset_credits_error:
+        lines.append(f"🔁 Reset manuali: unavailable ({snapshot.reset_credits_error})")
+
     if snapshot.rate_error:
         lines.append(f"📈 Limiti: unavailable ({snapshot.rate_error})")
     else:
-        if snapshot.credits:
-            lines.append(f"💳 {format_credits(snapshot.credits).removeprefix('Crediti: ')}")
         if snapshot.primary:
             lines.append("")
             lines.append(format_window_minimal(snapshot.primary))
@@ -962,12 +1122,43 @@ def parse_allowed_user_ids(raw_value: str, fallback_chat_id: str) -> set[int]:
     return allowed
 
 
+def restart_codex_remote_control_service() -> str:
+    command = ["systemctl", "--user", "restart", CODEX_REMOTE_CONTROL_SERVICE]
+    restart = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=30,
+    )
+    if restart.returncode != 0:
+        details = (restart.stderr or restart.stdout or "no output").strip()
+        return f"❌ Remote-control restart failed (exit {restart.returncode})\n{format_excerpt(details, 1200)}"
+
+    active = subprocess.run(
+        ["systemctl", "--user", "is-active", CODEX_REMOTE_CONTROL_SERVICE],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=10,
+    )
+    status = active.stdout.strip() or active.stderr.strip() or "unknown"
+    if active.returncode == 0 and status == "active":
+        return "🔄 Codex remote-control riavviato.\n✅ Servizio attivo. Controlla l'app ChatGPT tra qualche secondo."
+    return f"⚠️ Remote-control riavviato, ma stato servizio: {status}"
+
+
 def telegram_help_text() -> str:
     return "\n".join(
         [
             "Comandi disponibili:",
-            "/status - legge login, crediti e limiti senza aprire la finestra 5h",
+            "/status - legge login, crediti, reset manuali e limiti senza aprire la finestra 5h",
             "/ping - esegue il ping reale e apre/aggiorna la finestra 5h",
+            "/restartremote - riavvia il servizio Codex remote-control",
             "/fullstatus - come /status, ma con report completo",
             "/fullping - come /ping, ma con report completo",
             "/help - mostra questo messaggio",
@@ -986,6 +1177,7 @@ def run_report(args: argparse.Namespace, status_only: bool, report_format: str) 
     run = status_only_run(log_path) if status_only else run_command(args.command, args.shell, args.command_timeout, log_path)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
+    snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
     alerts = build_alerts(snapshot, args.primary_warn_percent, args.weekly_warn_percent)
     summary = build_summary(run, snapshot, report_format, alerts)
     return summary, log_path, 0 if run.returncode == 0 else run.returncode
@@ -1017,6 +1209,10 @@ def handle_telegram_message(args: argparse.Namespace, message: Dict[str, Any], a
     command = text.split(maxsplit=1)[0].split("@", 1)[0].lower()
     if command in {"/start", "/help"}:
         telegram_post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": telegram_help_text()})
+        return
+    if command in {"/restartremote", "/remote", "/restartcodex"}:
+        summary = restart_codex_remote_control_service()
+        telegram_post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": summary})
         return
 
     commands = {
