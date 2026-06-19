@@ -40,12 +40,16 @@ def unit_text() -> str:
 Description=Codex remote-control
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
 
 [Service]
 Type=simple
 ExecStart=/bin/bash -lc 'exec codex remote-control'
 Restart=on-failure
 RestartSec=10
+KillSignal=SIGINT
+TimeoutStopSec=20
 Environment=PYTHONUNBUFFERED=1
 
 [Install]

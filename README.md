@@ -6,7 +6,8 @@ Template minimale in Python per:
 2. salvare stdout/stderr in un log temporaneo;
 3. leggere da Codex il recap di autenticazione e rate limits;
 4. leggere lo stato dei crediti quando Codex lo espone;
-5. inviare un recap compatto su Telegram, con il log completo solo in modalità estesa.
+5. leggere i reset manuali settimanali disponibili quando il backend Codex li espone;
+6. inviare un recap compatto su Telegram, con il log completo solo in modalità estesa.
 
 ## Requisiti
 
@@ -34,6 +35,7 @@ TELEGRAM_BOT_TOKEN='...'
 TELEGRAM_CHAT_ID='<chat_id>'
 TELEGRAM_ALLOWED_USER_IDS='[123456789]'
 CODEX_PING_REPORT_FORMAT='minimal'
+CODEX_RESET_CREDITS_TIMEOUT='20'
 CODEX_PRIMARY_WARN_PERCENT='90'
 CODEX_WEEKLY_WARN_PERCENT='95'
 ```
@@ -121,16 +123,18 @@ uv run --script codex_ping_report.py --listen
 
 Comandi supportati:
 
-- `/status` legge login, crediti e limiti senza aprire la finestra 5h.
+- `/status` legge login, crediti, reset manuali e limiti senza aprire la finestra 5h.
 - `/ping` esegue il ping reale e apre/aggiorna la finestra 5h.
+- `/restartremote` riavvia `codex-remote-control.service` se la macchina sparisce dall'app ChatGPT.
 - `/fullstatus` e `/fullping` inviano il report completo.
 - `/help` mostra i comandi.
 
 Testo per BotFather con `/setcommands`:
 
 ```text
-status - Legge login, crediti e limiti senza aprire la finestra 5h
+status - Legge login, crediti, reset manuali e limiti senza aprire la finestra 5h
 ping - Esegue il ping reale e apre/aggiorna la finestra 5h
+restartremote - Riavvia il servizio Codex remote-control
 fullstatus - Invia il report completo senza ping
 fullping - Esegue il ping reale e invia il report completo
 help - Mostra i comandi disponibili
@@ -201,6 +205,8 @@ Installa, abilita e avvia:
 uv run --script install_codex_remote_control_systemd_user.py
 ```
 
+La unit usa `Restart=on-failure`: se il processo crasha viene riavviato, ma non fa restart periodici. Se la macchina sparisce dall'app ChatGPT mentre il processo risulta ancora vivo, riavvia manualmente il servizio.
+
 Comandi utili:
 
 ```bash
@@ -227,6 +233,14 @@ Il recap usa `codex app-server` e in particolare:
 
 Questo evita di parsare output testuale fragile del TUI e segnala anche i casi in cui il login sembra scaduto o non valido.
 Quando disponibile, lo stesso payload include anche `credits`; alcuni piani espongono solo lo stato dei crediti e non un saldo numerico.
+
+I reset manuali settimanali non sono esposti dal protocollo `codex app-server` della versione testata. Lo script li legge quindi in modo best-effort dall'endpoint ChatGPT usato dalla desktop app:
+
+```text
+https://chatgpt.com/backend-api/wham/rate-limit-reset-credits
+```
+
+Per autenticarsi usa `~/.codex/auth.json` e invia solo gli header richiesti da Codex Desktop. Il token non viene stampato nei report o nei log. Se l'endpoint cambia, non risponde o il token e' scaduto, il report continua comunque a mostrare login, crediti e rate limits.
 
 ## Security
 
