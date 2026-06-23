@@ -1,0 +1,462 @@
+"""Codex account, rate-limit, and reset-credit inspection."""
+
+from __future__ import annotations
+
+import getpass
+import json
+import os
+import queue
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, replace
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, Optional
+from urllib import error, request
+
+APP_NAME = "codex_ping_report"
+DEFAULT_CODEX_BIN = "codex"
+CODEX_RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
+
+
+@dataclass(frozen=True)
+class CodexRateWindow:
+    label: str
+    used_percent: float
+    reset_at: Optional[int]
+    window_duration_mins: Optional[int] = None
+
+    @property
+    def remaining_percent(self) -> float:
+        return max(0.0, 100.0 - self.used_percent)
+
+
+@dataclass(frozen=True)
+class CodexCredits:
+    has_credits: Optional[bool]
+    unlimited: Optional[bool]
+    balance: Optional[float]
+
+
+@dataclass(frozen=True)
+class CodexRateLimitResetCredit:
+    status: Optional[str]
+    granted_at: Optional[int]
+    expires_at: Optional[int]
+    title: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class CodexRateLimitResetCredits:
+    available_count: Optional[int]
+    credits: tuple[CodexRateLimitResetCredit, ...]
+
+
+@dataclass(frozen=True)
+class CodexAccountSnapshot:
+    logged_in: bool
+    requires_openai_auth: bool
+    auth_mode: Optional[str] = None
+    email: Optional[str] = None
+    plan_type: Optional[str] = None
+    auth_error: Optional[str] = None
+    rate_error: Optional[str] = None
+    primary: Optional[CodexRateWindow] = None
+    secondary: Optional[CodexRateWindow] = None
+    credits: Optional[CodexCredits] = None
+    reset_credits: Optional[CodexRateLimitResetCredits] = None
+    reset_credits_error: Optional[str] = None
+    raw_account: Optional[Dict[str, Any]] = None
+    raw_rate_limits: Optional[Dict[str, Any]] = None
+
+    @property
+    def auth_status_label(self) -> str:
+        if self.auth_error:
+            return f"auth error: {self.auth_error}"
+        if not self.logged_in and self.requires_openai_auth:
+            return "not authenticated"
+        if self.auth_mode:
+            label = self.auth_mode
+            if self.plan_type:
+                label = f"{label} ({self.plan_type})"
+            if self.email:
+                label = f"{label} {self.email}"
+            return label
+        return "unknown"
+
+    @property
+    def auth_problem(self) -> bool:
+        return bool(self.auth_error) or (not self.logged_in and self.requires_openai_auth)
+
+
+def resolve_codex_binary(shell: str) -> str:
+    configured = os.environ.get("CODEX_BIN", "").strip()
+    if configured:
+        return configured
+
+    local = shutil.which(DEFAULT_CODEX_BIN)
+    if local:
+        return local
+
+    probe = subprocess.run(
+        [shell, "-lc", f"command -v {shlex.quote(DEFAULT_CODEX_BIN)}"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    resolved = probe.stdout.strip()
+    if resolved:
+        return resolved
+
+    raise FileNotFoundError(
+        "Unable to locate the codex binary. Set CODEX_BIN or ensure `codex` is on PATH."
+    )
+
+
+def build_codex_env(codex_bin: str) -> Dict[str, str]:
+    env = os.environ.copy()
+    codex_dir = str(Path(codex_bin).parent)
+    env.setdefault("HOME", str(Path.home()))
+    env.setdefault("USER", getpass.getuser())
+    env.setdefault("LOGNAME", env["USER"])
+    env.setdefault("SHELL", "/bin/bash")
+    env.setdefault("TERM", "xterm-256color")
+    env.setdefault("LANG", "C.UTF-8")
+    env.setdefault("LC_ALL", env.get("LANG", "C.UTF-8"))
+    env.setdefault("LC_CTYPE", env.get("LANG", "C.UTF-8"))
+    env.setdefault("NO_COLOR", "1")
+    existing_path = env.get("PATH", "")
+    env["PATH"] = f"{codex_dir}:{existing_path}" if existing_path else codex_dir
+    env.setdefault("NVM_BIN", codex_dir)
+    return env
+
+
+def parse_iso_timestamp(value: Any) -> Optional[int]:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    normalized = value.strip()
+    if normalized.endswith("Z"):
+        normalized = f"{normalized[:-1]}+00:00"
+    try:
+        return int(datetime.fromisoformat(normalized).timestamp())
+    except ValueError:
+        return None
+
+
+def json_rpc_request(method: str, request_id: Optional[int] = None, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {"method": method}
+    if request_id is not None:
+        payload["id"] = request_id
+    if params is not None:
+        payload["params"] = params
+    return payload
+
+
+def load_codex_auth_tokens() -> Dict[str, str]:
+    auth_path = Path(os.environ.get("CODEX_AUTH_FILE", str(Path.home() / ".codex" / "auth.json")))
+    auth = json.loads(auth_path.read_text(encoding="utf-8"))
+    tokens = auth.get("tokens")
+    if not isinstance(tokens, dict):
+        raise RuntimeError(f"Codex auth file has no tokens object: {auth_path}")
+    access_token = tokens.get("access_token")
+    account_id = tokens.get("account_id")
+    if not isinstance(access_token, str) or not access_token:
+        raise RuntimeError(f"Codex auth file has no access_token: {auth_path}")
+    if not isinstance(account_id, str) or not account_id:
+        raise RuntimeError(f"Codex auth file has no account_id: {auth_path}")
+    return {"access_token": access_token, "account_id": account_id}
+
+
+def parse_reset_credits(payload: Dict[str, Any]) -> CodexRateLimitResetCredits:
+    raw_count = payload.get("available_count")
+    available_count = None
+    if raw_count is not None:
+        try:
+            available_count = int(raw_count)
+        except (TypeError, ValueError):
+            available_count = None
+
+    parsed_credits: list[CodexRateLimitResetCredit] = []
+    raw_credits = payload.get("credits")
+    if isinstance(raw_credits, list):
+        for item in raw_credits:
+            if not isinstance(item, dict):
+                continue
+            parsed_credits.append(
+                CodexRateLimitResetCredit(
+                    status=item.get("status") if isinstance(item.get("status"), str) else None,
+                    granted_at=parse_iso_timestamp(item.get("granted_at")),
+                    expires_at=parse_iso_timestamp(item.get("expires_at")),
+                    title=item.get("title") if isinstance(item.get("title"), str) else None,
+                )
+            )
+
+    parsed_credits.sort(key=lambda credit: credit.expires_at if credit.expires_at is not None else sys.maxsize)
+    return CodexRateLimitResetCredits(
+        available_count=available_count,
+        credits=tuple(parsed_credits),
+    )
+
+
+def fetch_reset_credits(timeout: int) -> CodexRateLimitResetCredits:
+    tokens = load_codex_auth_tokens()
+    req = request.Request(
+        CODEX_RESET_CREDITS_URL,
+        headers={
+            "Authorization": f"Bearer {tokens['access_token']}",
+            "ChatGPT-Account-ID": tokens["account_id"],
+            "OpenAI-Beta": "codex-1",
+            "originator": "Codex Desktop",
+        },
+    )
+    with request.urlopen(req, timeout=timeout) as resp:
+        body = resp.read().decode("utf-8", errors="replace")
+    payload = json.loads(body)
+    if not isinstance(payload, dict):
+        raise RuntimeError("Codex reset-credit endpoint returned a non-object payload")
+    return parse_reset_credits(payload)
+
+
+def call_codex_app_server(timeout: int, codex_bin: str) -> Dict[str, Any]:
+    proc_env = build_codex_env(codex_bin)
+    proc = subprocess.Popen(
+        [codex_bin, "app-server"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        env=proc_env,
+    )
+    if proc.stdin is None or proc.stdout is None or proc.stderr is None:
+        proc.kill()
+        raise RuntimeError("Failed to start codex app-server I/O pipes")
+
+    responses: Dict[int, Dict[str, Any]] = {}
+    notifications: list[Dict[str, Any]] = []
+    stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
+    line_queue: queue.Queue[Optional[tuple[str, str]]] = queue.Queue()
+
+    def send(message: Dict[str, Any]) -> None:
+        proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+
+    def reader(stream, source: str) -> None:
+        for line in iter(stream.readline, ""):
+            line_queue.put((source, line))
+        line_queue.put(None)
+
+    reader_threads = [
+        threading.Thread(target=reader, args=(proc.stdout, "stdout"), daemon=True),
+        threading.Thread(target=reader, args=(proc.stderr, "stderr"), daemon=True),
+    ]
+    for thread in reader_threads:
+        thread.start()
+
+    def read_until(expected_ids: set[int], deadline: float) -> None:
+        finished_streams = 0
+        while expected_ids - responses.keys():
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            try:
+                line = line_queue.get(timeout=remaining)
+            except queue.Empty:
+                continue
+            if line is None:
+                finished_streams += 1
+                if finished_streams >= 2:
+                    break
+                continue
+            source, raw_line = line
+            if source == "stdout":
+                stdout_lines.append(raw_line)
+            else:
+                stderr_lines.append(raw_line)
+            try:
+                message = json.loads(raw_line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(message, dict):
+                continue
+            if "id" in message:
+                try:
+                    responses[int(message["id"])] = message
+                except (TypeError, ValueError):
+                    continue
+            else:
+                notifications.append(message)
+
+    try:
+        send(
+            json_rpc_request(
+                "initialize",
+                1,
+                {
+                    "clientInfo": {
+                        "name": APP_NAME,
+                        "title": "Codex Ping Report",
+                        "version": "0.1.0",
+                    },
+                    "capabilities": {},
+                },
+            )
+        )
+        read_until({1}, time.time() + timeout)
+        if 1 not in responses:
+            raise RuntimeError("codex app-server did not respond to initialize")
+
+        send(json_rpc_request("initialized", None, {}))
+        send(json_rpc_request("account/read", 2, {"refreshToken": True}))
+        send(json_rpc_request("account/rateLimits/read", 3, {}))
+        read_until({2, 3}, time.time() + timeout)
+    finally:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+        for thread in reader_threads:
+            thread.join(timeout=2)
+
+    error_text = None
+    if 2 not in responses or 3 not in responses:
+        missing = ", ".join(str(value) for value in sorted({2, 3} - responses.keys()))
+        error_text = f"codex app-server did not return expected responses: {missing}"
+
+    return {
+        "error": error_text,
+        "stdout": "".join(stdout_lines),
+        "stderr": "".join(stderr_lines),
+        "responses": responses,
+        "notifications": notifications,
+    }
+
+
+def parse_rate_window(label: str, payload: Optional[Dict[str, Any]]) -> Optional[CodexRateWindow]:
+    if not payload:
+        return None
+    used = payload.get("usedPercent")
+    if used is None:
+        return None
+    try:
+        used_percent = float(used)
+    except (TypeError, ValueError):
+        return None
+    reset_at = payload.get("resetsAt")
+    if reset_at is not None:
+        try:
+            reset_at = int(reset_at)
+        except (TypeError, ValueError):
+            reset_at = None
+    window_duration_mins = payload.get("windowDurationMins")
+    if window_duration_mins is not None:
+        try:
+            window_duration_mins = int(window_duration_mins)
+        except (TypeError, ValueError):
+            window_duration_mins = None
+    return CodexRateWindow(
+        label=label,
+        used_percent=used_percent,
+        reset_at=reset_at,
+        window_duration_mins=window_duration_mins,
+    )
+
+
+def parse_credits(payload: Optional[Dict[str, Any]]) -> Optional[CodexCredits]:
+    if not isinstance(payload, dict):
+        return None
+    raw_balance = payload.get("balance")
+    balance = None
+    if raw_balance is not None:
+        try:
+            balance = float(raw_balance)
+        except (TypeError, ValueError):
+            balance = None
+    return CodexCredits(
+        has_credits=payload.get("hasCredits") if isinstance(payload.get("hasCredits"), bool) else None,
+        unlimited=payload.get("unlimited") if isinstance(payload.get("unlimited"), bool) else None,
+        balance=balance,
+    )
+
+
+def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
+    responses = rpc_payload.get("responses", {})
+    stdout = rpc_payload.get("stdout", "")
+    stderr = rpc_payload.get("stderr", "")
+    error_text = rpc_payload.get("error")
+
+    account_response = responses.get(2, {})
+    rate_response = responses.get(3, {})
+    account_error = str(account_response["error"]) if account_response.get("error") else None
+    rate_error = str(rate_response["error"]) if rate_response.get("error") else None
+
+    account_result = account_response.get("result")
+    rate_result = rate_response.get("result")
+    account = account_result.get("account") if isinstance(account_result, dict) else None
+    requires_auth = bool(account_result.get("requiresOpenaiAuth")) if isinstance(account_result, dict) else True
+
+    logged_in = bool(account)
+    auth_mode = account.get("type") if isinstance(account, dict) else None
+    email = account.get("email") if isinstance(account, dict) else None
+    plan_type = account.get("planType") if isinstance(account, dict) else None
+
+    primary = None
+    secondary = None
+    credits = None
+    if isinstance(rate_result, dict):
+        rate_limits = rate_result.get("rateLimits")
+        if not isinstance(rate_limits, dict):
+            by_id = rate_result.get("rateLimitsByLimitId")
+            if isinstance(by_id, dict):
+                rate_limits = by_id.get("codex")
+        if isinstance(rate_limits, dict):
+            primary = parse_rate_window("5h", rate_limits.get("primary"))
+            secondary = parse_rate_window("weekly", rate_limits.get("secondary"))
+            credits = parse_credits(rate_limits.get("credits"))
+
+    if account_error is None and error_text and not logged_in:
+        account_error = error_text
+    if rate_error is None and error_text and not (primary or secondary):
+        rate_error = error_text
+    if stdout.strip() == "" and stderr.strip() and not (primary or secondary):
+        rate_error = rate_error or stderr.strip().splitlines()[-1]
+
+    return CodexAccountSnapshot(
+        logged_in=logged_in,
+        requires_openai_auth=requires_auth,
+        auth_mode=auth_mode,
+        email=email,
+        plan_type=plan_type,
+        auth_error=account_error,
+        rate_error=rate_error,
+        primary=primary,
+        secondary=secondary,
+        credits=credits,
+        raw_account=account if isinstance(account, dict) else None,
+        raw_rate_limits=rate_result.get("rateLimits") if isinstance(rate_result, dict) else None,
+    )
+
+
+def add_reset_credits(snapshot: CodexAccountSnapshot, timeout: int) -> CodexAccountSnapshot:
+    if snapshot.auth_problem:
+        return snapshot
+    try:
+        reset_credits = fetch_reset_credits(timeout)
+    except (OSError, error.URLError, RuntimeError, json.JSONDecodeError, KeyError) as exc:
+        return replace(snapshot, reset_credits_error=str(exc))
+    return replace(snapshot, reset_credits=reset_credits, reset_credits_error=None)
