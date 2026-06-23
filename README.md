@@ -125,7 +125,9 @@ Comandi supportati:
 
 - `/status` legge login, crediti, reset manuali e limiti senza aprire la finestra 5h.
 - `/ping` esegue il ping reale e apre/aggiorna la finestra 5h.
+- `/services` mostra lo stato dei servizi systemd utente.
 - `/restartremote` riavvia `codex-remote-control.service` se la macchina sparisce dall'app ChatGPT.
+- `/fullresetcredits` mostra grant e scadenza di tutti i reset manuali.
 - `/fullstatus` e `/fullping` inviano il report completo.
 - `/help` mostra i comandi.
 
@@ -134,13 +136,16 @@ Testo per BotFather con `/setcommands`:
 ```text
 status - Legge login, crediti, reset manuali e limiti senza aprire la finestra 5h
 ping - Esegue il ping reale e apre/aggiorna la finestra 5h
+services - Mostra lo stato dei servizi locali
 restartremote - Riavvia il servizio Codex remote-control
+fullresetcredits - Mostra grant e scadenza dei reset manuali
 fullstatus - Invia il report completo senza ping
 fullping - Esegue il ping reale e invia il report completo
 help - Mostra i comandi disponibili
 ```
 
 Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi cron e run manuali possono continuare a spedire messaggi. Evita pero' di avviare due listener o un webhook sullo stesso bot, perche' si contenderebbero gli update.
+Gli alias operativi non pubblicizzati sono `/limits` per `/status`, `/remote` e `/restartcodex` per `/restartremote`, e `/resetcredits` per `/fullresetcredits`.
 
 Per una prova veloce:
 
@@ -241,6 +246,23 @@ https://chatgpt.com/backend-api/wham/rate-limit-reset-credits
 ```
 
 Per autenticarsi usa `~/.codex/auth.json` e invia solo gli header richiesti da Codex Desktop. Il token non viene stampato nei report o nei log. Se l'endpoint cambia, non risponde o il token e' scaduto, il report continua comunque a mostrare login, crediti e rate limits.
+
+## Sviluppo
+
+Struttura principale:
+
+- `codex_ping_report.py`: entrypoint CLI, cron e listener Telegram.
+- `codex_status.py`: RPC `codex app-server`, auth state, rate limits e reset manuali.
+- `telegram_client.py`: client stdlib per Telegram Bot API.
+- `report_format.py`: formatter dei report minimal/full.
+
+Check rapidi:
+
+```bash
+python3 -m py_compile codex_ping_report.py codex_status.py telegram_client.py report_format.py test_codex_ping.py install_cron.py install_systemd_user.py install_codex_remote_control_systemd_user.py
+python3 -m unittest -v
+uv run --script codex_ping_report.py --status-only --dry-run
+```
 
 ## Security
 
