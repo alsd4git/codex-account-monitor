@@ -30,7 +30,7 @@ chmod 600 .env
 Poi compila dentro `.env`:
 
 ```bash
-CODEX_PING_COMMAND="codex exec --skip-git-repo-check --ignore-rules --ignore-user-config --model gpt-5.4-mini -C /tmp -c 'model_reasoning_effort=\"none\"' -c 'model_reasoning_summary=\"none\"' -c 'web_search=\"disabled\"' --disable image_generation --disable shell_tool --disable apps --disable plugins --disable multi_agent --disable browser_use --disable browser_use_external --disable computer_use --disable tool_call_mcp_elicitation --disable goals --disable hooks --disable plugin_sharing --disable workspace_dependencies 'Reply exactly: pong. Do not inspect files. Do not run tools.'"
+CODEX_PING_COMMAND="codex exec --skip-git-repo-check --ignore-rules --ignore-user-config --model gpt-5.4-mini -C /tmp -c 'model_reasoning_effort=\"medium\"' -c 'model_reasoning_summary=\"none\"' -c 'web_search=\"disabled\"' --disable image_generation --disable shell_tool --disable apps --disable plugins --disable multi_agent --disable browser_use --disable browser_use_external --disable computer_use --disable tool_call_mcp_elicitation --disable goals --disable hooks --disable plugin_sharing --disable workspace_dependencies 'Buongiorno. This is a scheduled Codex warm-up ping for the work window. Reply with one short sentence confirming the window is active. Do not inspect files. Do not run tools.'"
 TELEGRAM_BOT_TOKEN='...'
 TELEGRAM_CHAT_ID='<chat_id>'
 TELEGRAM_ALLOWED_USER_IDS='[123456789]'
