@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timedelta
 
 import telegram_client
-from report_format import format_reset_credits_minimal
-from codex_status import parse_reset_credits
+from codex_status import CodexAccountSnapshot, parse_reset_credits
+from report_format import build_alerts, format_alert_minimal, format_reset_credits_minimal
 
 
 class CodexPingHelpersTest(unittest.TestCase):
@@ -51,6 +52,32 @@ class CodexPingHelpersTest(unittest.TestCase):
 
         self.assertIn("Reset manuali: 1 disponibile", formatted)
         self.assertIn("Prossima scadenza:", formatted)
+
+    def test_build_alerts_warns_for_expiring_reset_credit(self) -> None:
+        expires_at = (datetime.now().astimezone() + timedelta(days=2)).isoformat()
+        reset_credits = parse_reset_credits(
+            {
+                "available_count": 1,
+                "credits": [
+                    {
+                        "status": "available",
+                        "granted_at": "2026-06-12T05:04:42.267905Z",
+                        "expires_at": expires_at,
+                    }
+                ],
+            }
+        )
+        snapshot = CodexAccountSnapshot(
+            logged_in=True,
+            requires_openai_auth=False,
+            reset_credits=reset_credits,
+        )
+
+        alerts = build_alerts(snapshot, 90, 95, 7)
+
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("Reset credit expires soon:", alerts[0])
+        self.assertIn("Reset manuale in scadenza:", format_alert_minimal(alerts[0]))
 
     def test_parse_allowed_user_ids(self) -> None:
         self.assertEqual(telegram_client.parse_allowed_user_ids("[1, 2]", "9"), {1, 2})

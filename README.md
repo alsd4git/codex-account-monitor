@@ -38,6 +38,7 @@ CODEX_PING_REPORT_FORMAT='minimal'
 CODEX_RESET_CREDITS_TIMEOUT='20'
 CODEX_PRIMARY_WARN_PERCENT='90'
 CODEX_WEEKLY_WARN_PERCENT='95'
+CODEX_RESET_CREDIT_WARN_DAYS='7'
 ```
 
 Se vuoi usare un path diverso:
@@ -72,11 +73,18 @@ Per leggere solo login, crediti e limiti senza lanciare il ping:
 uv run --script codex_ping_report.py --status-only --dry-run
 ```
 
+Per leggere crediti, reset manuali e limiti in formato JSON:
+
+```bash
+uv run --script codex_ping_report.py --status-only --dry-run --json
+```
+
 Nota operativa:
 
 - `--status-only` non lancia `codex exec`, quindi non apre la finestra delle 5h.
 - Senza `--status-only`, il ping reale apre/aggiorna la finestra delle 5h.
 - `--dry-run` evita solo l'invio Telegram; il ping reale viene comunque eseguito se non passi `--status-only`.
+- `CODEX_RESET_CREDIT_WARN_DAYS` controlla l'alert quando un reset manuale disponibile e' vicino alla scadenza; usa `0` per disabilitarlo.
 
 ## Cron
 
@@ -124,6 +132,7 @@ uv run --script codex_ping_report.py --listen
 Comandi supportati:
 
 - `/status` legge login, crediti, reset manuali e limiti senza aprire la finestra 5h.
+- `/credits` legge solo crediti e reset manuali.
 - `/ping` esegue il ping reale e apre/aggiorna la finestra 5h.
 - `/services` mostra lo stato dei servizi systemd utente.
 - `/restartremote` riavvia `codex-remote-control.service` se la macchina sparisce dall'app ChatGPT.
@@ -135,6 +144,7 @@ Testo per BotFather con `/setcommands`:
 
 ```text
 status - Legge login, crediti, reset manuali e limiti senza aprire la finestra 5h
+credits - Legge crediti e reset manuali
 ping - Esegue il ping reale e apre/aggiorna la finestra 5h
 services - Mostra lo stato dei servizi locali
 restartremote - Riavvia il servizio Codex remote-control

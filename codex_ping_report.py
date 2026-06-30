@@ -64,6 +64,7 @@ DEFAULT_RESET_CREDITS_TIMEOUT = 20
 DEFAULT_REPORT_FORMAT = "minimal"
 DEFAULT_PRIMARY_WARN_PERCENT = 90.0
 DEFAULT_WEEKLY_WARN_PERCENT = 95.0
+DEFAULT_RESET_CREDIT_WARN_DAYS = 7.0
 DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
 DEFAULT_TELEGRAM_POLL_TIMEOUT = 30
 CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
@@ -80,6 +81,16 @@ class CommandRun:
     log_path: Path
     started_at: datetime
     finished_at: datetime
+
+
+@dataclass(frozen=True)
+class ReportResult:
+    summary: str
+    log_path: Path
+    exit_code: int
+    run: CommandRun
+    snapshot: Any
+    alerts: list[str]
 
 
 def parse_args() -> argparse.Namespace:
@@ -170,6 +181,11 @@ def parse_args() -> argparse.Namespace:
         help="Telegram/stdout verbosity. Default: %(default)s",
     )
     parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print a machine-readable JSON report instead of text.",
+    )
+    parser.add_argument(
         "--primary-warn-percent",
         type=float,
         default=float(os.environ.get("CODEX_PRIMARY_WARN_PERCENT", DEFAULT_PRIMARY_WARN_PERCENT)),
@@ -180,6 +196,12 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=float(os.environ.get("CODEX_WEEKLY_WARN_PERCENT", DEFAULT_WEEKLY_WARN_PERCENT)),
         help="Warn when the weekly usage reaches this percent. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--reset-credit-warn-days",
+        type=float,
+        default=float(os.environ.get("CODEX_RESET_CREDIT_WARN_DAYS", DEFAULT_RESET_CREDIT_WARN_DAYS)),
+        help="Warn when an available manual reset expires within this many days. Use 0 to disable. Default: %(default)s",
     )
     return parser.parse_args()
 
@@ -320,6 +342,81 @@ def status_only_run(log_path: Path) -> CommandRun:
     )
 
 
+def serialize_window(window: Any) -> Optional[Dict[str, Any]]:
+    if window is None:
+        return None
+    return {
+        "label": window.label,
+        "used_percent": window.used_percent,
+        "remaining_percent": window.remaining_percent,
+        "reset_at": window.reset_at,
+        "reset_at_local": report_formatter.format_timestamp(window.reset_at),
+        "window_duration_mins": window.window_duration_mins,
+    }
+
+
+def serialize_credits(credits: Any) -> Optional[Dict[str, Any]]:
+    if credits is None:
+        return None
+    return {
+        "has_credits": credits.has_credits,
+        "unlimited": credits.unlimited,
+        "balance": credits.balance,
+    }
+
+
+def serialize_reset_credits(reset_credits: Any) -> Optional[Dict[str, Any]]:
+    if reset_credits is None:
+        return None
+    return {
+        "available_count": reset_credits.available_count,
+        "credits": [
+            {
+                "status": credit.status,
+                "granted_at": credit.granted_at,
+                "granted_at_local": report_formatter.format_timestamp(credit.granted_at),
+                "expires_at": credit.expires_at,
+                "expires_at_local": report_formatter.format_timestamp(credit.expires_at),
+                "title": credit.title,
+            }
+            for credit in reset_credits.credits
+        ],
+    }
+
+
+def build_json_report(result: ReportResult) -> Dict[str, Any]:
+    run = result.run
+    snapshot = result.snapshot
+    return {
+        "ok": result.exit_code == 0,
+        "exit_code": result.exit_code,
+        "mode": "status-only" if run.command == "status-only" else "ping",
+        "started_at": run.started_at.isoformat(),
+        "finished_at": run.finished_at.isoformat(),
+        "command": None if run.command == "status-only" else run.command,
+        "log_path": str(result.log_path),
+        "auth": {
+            "logged_in": snapshot.logged_in,
+            "requires_openai_auth": snapshot.requires_openai_auth,
+            "status_label": snapshot.auth_status_label,
+            "mode": snapshot.auth_mode,
+            "email": snapshot.email,
+            "plan_type": snapshot.plan_type,
+            "error": snapshot.auth_error,
+        },
+        "credits": serialize_credits(snapshot.credits),
+        "reset_credits": serialize_reset_credits(snapshot.reset_credits),
+        "reset_credits_error": snapshot.reset_credits_error,
+        "rate_limits": {
+            "error": snapshot.rate_error,
+            "primary": serialize_window(snapshot.primary),
+            "secondary": serialize_window(snapshot.secondary),
+        },
+        "alerts": result.alerts,
+        "summary": result.summary,
+    }
+
+
 def restart_codex_remote_control_service() -> str:
     command = ["systemctl", "--user", "restart", CODEX_REMOTE_CONTROL_SERVICE]
     restart = subprocess.run(
@@ -399,6 +496,25 @@ def build_full_reset_credits_summary(args: argparse.Namespace) -> str:
     return "Reset manuali: unavailable"
 
 
+def build_credits_summary(args: argparse.Namespace) -> str:
+    codex_bin = resolve_codex_binary(args.shell)
+    rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
+    snapshot = build_account_snapshot(rpc_payload)
+    snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
+    if snapshot.auth_problem:
+        return f"❌ Codex auth non valida: {snapshot.auth_status_label}"
+
+    lines = [
+        f"🔐 Login: {snapshot.auth_status_label}",
+        f"💳 {report_formatter.format_credits(snapshot.credits).removeprefix('Crediti: ')}",
+    ]
+    if snapshot.reset_credits:
+        lines.append(report_formatter.format_reset_credits_minimal(snapshot.reset_credits))
+    elif snapshot.reset_credits_error:
+        lines.append(f"🔁 Reset manuali: unavailable ({snapshot.reset_credits_error})")
+    return "\n".join(lines)
+
+
 def is_expected_poll_timeout(exc: Exception) -> bool:
     message = str(exc).lower()
     return isinstance(exc, TimeoutError) or "timed out" in message or "timeout" in message
@@ -409,6 +525,7 @@ def telegram_help_text() -> str:
         [
             "Comandi disponibili:",
             "/status - legge login, crediti, reset manuali e limiti senza aprire la finestra 5h",
+            "/credits - legge solo crediti e reset manuali",
             "/ping - esegue il ping reale e apre/aggiorna la finestra 5h",
             "/services - mostra lo stato dei servizi systemd utente",
             "/restartremote - riavvia il servizio Codex remote-control",
@@ -425,16 +542,22 @@ def make_log_path() -> Path:
     return Path(tempfile.gettempdir()) / f"codex_ping-{timestamp}.log"
 
 
-def run_report(args: argparse.Namespace, status_only: bool, report_format: str) -> tuple[str, Path, int]:
+def run_report(args: argparse.Namespace, status_only: bool, report_format: str) -> ReportResult:
     codex_bin = resolve_codex_binary(args.shell)
     log_path = make_log_path()
     run = status_only_run(log_path) if status_only else run_command(args.command, args.shell, args.command_timeout, log_path)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
     snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
-    alerts = report_formatter.build_alerts(snapshot, args.primary_warn_percent, args.weekly_warn_percent)
+    alerts = report_formatter.build_alerts(
+        snapshot,
+        args.primary_warn_percent,
+        args.weekly_warn_percent,
+        args.reset_credit_warn_days,
+    )
     summary = report_formatter.build_summary(run, snapshot, report_format, alerts)
-    return summary, log_path, 0 if run.returncode == 0 else run.returncode
+    exit_code = 0 if run.returncode == 0 else run.returncode
+    return ReportResult(summary, log_path, exit_code, run, snapshot, alerts)
 
 
 def cleanup_log(log_path: Path, keep_log: bool) -> None:
@@ -471,6 +594,9 @@ def handle_telegram_message(args: argparse.Namespace, message: Dict[str, Any], a
     if command == "/services":
         telegram_client.post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": build_services_summary()})
         return
+    if command in {"/credits", "/crediti"}:
+        telegram_client.post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": build_credits_summary(args)})
+        return
     if command in {"/fullresetcredits", "/resetcredits"}:
         telegram_client.post_json(
             args.telegram_token,
@@ -495,13 +621,13 @@ def handle_telegram_message(args: argparse.Namespace, message: Dict[str, Any], a
         return
 
     status_only, report_format = commands[command]
-    summary, log_path, exit_code = run_report(args, status_only=status_only, report_format=report_format)
+    result = run_report(args, status_only=status_only, report_format=report_format)
     try:
-        telegram_client.send_report(args.telegram_token, str(chat_id), summary, log_path, report_format)
+        telegram_client.send_report(args.telegram_token, str(chat_id), result.summary, result.log_path, report_format)
     finally:
-        cleanup_log(log_path, args.keep_log)
-    if exit_code != 0:
-        print(f"Telegram command {command} finished with exit code {exit_code}", file=sys.stderr)
+        cleanup_log(result.log_path, args.keep_log)
+    if result.exit_code != 0:
+        print(f"Telegram command {command} finished with exit code {result.exit_code}", file=sys.stderr)
 
 
 def run_telegram_listener(args: argparse.Namespace) -> int:
@@ -562,18 +688,21 @@ def main() -> int:
         return run_telegram_listener(args)
 
     telegram_enabled = bool(args.telegram_token and args.telegram_chat_id)
-    summary, log_path, exit_code = run_report(args, status_only=args.status_only, report_format=args.report_format)
+    result = run_report(args, status_only=args.status_only, report_format=args.report_format)
 
-    print(summary)
-    print(f"Log: {log_path}")
+    if args.json:
+        print(json.dumps(build_json_report(result), ensure_ascii=False, indent=2))
+    else:
+        print(result.summary)
+        print(f"Log: {result.log_path}")
 
     if not args.dry_run and telegram_enabled:
         try:
             telegram_client.send_report(
                 args.telegram_token,
                 args.telegram_chat_id,
-                summary,
-                log_path,
+                result.summary,
+                result.log_path,
                 args.report_format,
             )
         except (OSError, error.URLError, RuntimeError, json.JSONDecodeError) as exc:
@@ -585,9 +714,9 @@ def main() -> int:
             file=sys.stderr,
         )
 
-    cleanup_log(log_path, args.keep_log)
+    cleanup_log(result.log_path, args.keep_log)
 
-    return exit_code
+    return result.exit_code
 
 
 if __name__ == "__main__":
