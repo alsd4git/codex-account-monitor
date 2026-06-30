@@ -104,6 +104,7 @@ def build_alerts(
     snapshot: CodexAccountSnapshot,
     primary_warn_percent: float,
     weekly_warn_percent: float,
+    reset_credit_warn_days: float,
 ) -> list[str]:
     alerts = []
     if snapshot.auth_problem:
@@ -118,6 +119,20 @@ def build_alerts(
             f"Weekly usage is high: {snapshot.secondary.used_percent:.1f}% usato "
             f"(soglia {weekly_warn_percent:.1f}%)."
         )
+    if snapshot.reset_credits and reset_credit_warn_days > 0:
+        now = datetime.now().astimezone()
+        threshold_seconds = reset_credit_warn_days * 86400
+        for credit in snapshot.reset_credits.credits:
+            if credit.status != "available" or credit.expires_at is None:
+                continue
+            expires_dt = datetime.fromtimestamp(credit.expires_at).astimezone()
+            seconds_left = (expires_dt - now).total_seconds()
+            if 0 <= seconds_left <= threshold_seconds:
+                alerts.append(
+                    f"Reset credit expires soon: {format_timestamp(credit.expires_at)} "
+                    f"({format_duration(seconds_left)})."
+                )
+                break
     return alerts
 
 
@@ -128,6 +143,8 @@ def format_alert_minimal(alert: str) -> str:
         return "⚠️ Uso 5h alto: " + alert.split(": ", 1)[1]
     if alert.startswith("Weekly usage is high:"):
         return "⚠️ Uso settimanale alto: " + alert.split(": ", 1)[1]
+    if alert.startswith("Reset credit expires soon:"):
+        return "⚠️ Reset manuale in scadenza: " + alert.split(": ", 1)[1]
     return f"⚠️ {alert}"
 
 
