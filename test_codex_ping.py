@@ -51,7 +51,8 @@ class CodexPingHelpersTest(unittest.TestCase):
         formatted = format_reset_credits_minimal(parsed)
 
         self.assertIn("Reset manuali: 1 disponibile", formatted)
-        self.assertIn("Prossima scadenza:", formatted)
+        self.assertIn("available: grant", formatted)
+        self.assertIn("scade", formatted)
 
     def test_build_alerts_warns_for_expiring_reset_credit(self) -> None:
         expires_at = (datetime.now().astimezone() + timedelta(days=2)).isoformat()

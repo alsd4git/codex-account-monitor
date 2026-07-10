@@ -169,11 +169,15 @@ def format_reset_credits_minimal(reset_credits: CodexRateLimitResetCredits) -> s
         count = sum(1 for credit in reset_credits.credits if credit.status == "available")
     suffix = "disponibile" if count == 1 else "disponibili"
     lines = [f"🔁 Reset manuali: {count} {suffix}"]
-    next_expiring = next((credit for credit in reset_credits.credits if credit.expires_at is not None), None)
-    if next_expiring:
-        expires_dt = datetime.fromtimestamp(next_expiring.expires_at).astimezone()
-        expires_in = format_duration((expires_dt - datetime.now().astimezone()).total_seconds())
-        lines.append(f"   • Prossima scadenza: {format_timestamp(next_expiring.expires_at)} ({expires_in})")
+    for credit in reset_credits.credits:
+        status = credit.status or "unknown"
+        granted = format_timestamp(credit.granted_at)
+        expires = format_timestamp(credit.expires_at)
+        expires_in = ""
+        if credit.expires_at is not None:
+            expires_dt = datetime.fromtimestamp(credit.expires_at).astimezone()
+            expires_in = f" ({format_duration((expires_dt - datetime.now().astimezone()).total_seconds())})"
+        lines.append(f"   • {status}: grant {granted} · scade {expires}{expires_in}")
     return "\n".join(lines)
 
 
