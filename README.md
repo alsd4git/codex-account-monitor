@@ -42,6 +42,10 @@ CODEX_WEEKLY_WARN_PERCENT='95'
 CODEX_RESET_CREDIT_WARN_DAYS='7'
 ```
 
+Per compatibilita' con release future o distribuzioni proxy puoi sovrascrivere,
+senza modificare il codice, `CODEX_ACCOUNT_METHOD`, `CODEX_RATE_LIMITS_METHOD` e
+`CODEX_RESET_CREDITS_URL`. I default restano quelli della versione testata.
+
 Se vuoi usare un path diverso:
 
 ```bash
@@ -258,6 +262,9 @@ https://chatgpt.com/backend-api/wham/rate-limit-reset-credits
 ```
 
 Per autenticarsi usa `~/.codex/auth.json` e invia solo gli header richiesti da Codex Desktop. Il token non viene stampato nei report o nei log. Se l'endpoint cambia, non risponde o il token e' scaduto, il report continua comunque a mostrare login, crediti e rate limits.
+Il parser accetta inoltre i payload nudi e le envelope `data`/`result` osservate
+nelle diverse superfici Codex. Il report JSON espone `compatibility_warnings`
+quando deve usare una forma alternativa o incontra una forma sconosciuta.
 
 ## Sviluppo
 
