@@ -15,6 +15,7 @@ Environment variables:
   CODEX_RPC_TIMEOUT    Seconds to allow Codex RPC inspection (default: 20).
   CODEX_RESET_CREDITS_TIMEOUT  Seconds to allow Codex reset-credit inspection (default: 20).
   CODEX_PING_REPORT_FORMAT  Telegram/report verbosity: "minimal" or "full" (default: "minimal").
+  CODEX_PING_KEEP_LOG  Keep temporary logs after delivery when truthy (default: false).
   CODEX_PRIMARY_WARN_PERCENT  Warn when the 5h window reaches this usage percent (default: 90).
   CODEX_WEEKLY_WARN_PERCENT   Warn when the weekly window reaches this usage percent (default: 95).
 """
@@ -46,16 +47,8 @@ from codex_status import (
 
 APP_NAME = "codex_ping_report"
 DEFAULT_COMMAND = (
-    "codex exec --skip-git-repo-check --ignore-rules --ignore-user-config "
-    "--model gpt-5.4-mini -C /tmp "
-    "-c 'model_reasoning_effort=\"medium\"' -c 'model_reasoning_summary=\"none\"' "
-    "-c 'web_search=\"disabled\"' "
-    "--disable image_generation --disable shell_tool --disable apps --disable plugins "
-    "--disable multi_agent --disable browser_use --disable browser_use_external "
-    "--disable computer_use --disable tool_call_mcp_elicitation --disable goals "
-    "--disable hooks --disable plugin_sharing --disable workspace_dependencies "
-    "'Buongiorno. This is a scheduled Codex warm-up ping for the work window. "
-    "Reply with one short sentence confirming the window is active. Do not inspect files. Do not run tools.'"
+    "codex exec --ephemeral --skip-git-repo-check --ignore-user-config "
+    "--model gpt-5.4-mini -C /tmp ping"
 )
 DEFAULT_SHELL = "bash"
 DEFAULT_COMMAND_TIMEOUT = 2 * 60 * 60
@@ -126,6 +119,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--keep-log",
         action="store_true",
+        default=parse_env_bool(os.environ.get("CODEX_PING_KEEP_LOG", ""), False),
         help="Keep the temporary log file on disk after upload.",
     )
     parser.add_argument(
@@ -241,6 +235,17 @@ def _parse_env_value(raw_value: str) -> str:
             return bytes(body, "utf-8").decode("unicode_escape")
         return body
     return _strip_env_comment(value)
+
+
+def parse_env_bool(raw_value: str, default: bool = False) -> bool:
+    value = raw_value.strip().lower()
+    if not value:
+        return default
+    if value in {"1", "true", "yes", "y", "on"}:
+        return True
+    if value in {"0", "false", "no", "n", "off"}:
+        return False
+    return default
 
 
 def load_env_file(path: Path, override: bool = False) -> None:

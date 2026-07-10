@@ -30,11 +30,12 @@ chmod 600 .env
 Poi compila dentro `.env`:
 
 ```bash
-CODEX_PING_COMMAND="codex exec --skip-git-repo-check --ignore-rules --ignore-user-config --model gpt-5.4-mini -C /tmp -c 'model_reasoning_effort=\"medium\"' -c 'model_reasoning_summary=\"none\"' -c 'web_search=\"disabled\"' --disable image_generation --disable shell_tool --disable apps --disable plugins --disable multi_agent --disable browser_use --disable browser_use_external --disable computer_use --disable tool_call_mcp_elicitation --disable goals --disable hooks --disable plugin_sharing --disable workspace_dependencies 'Buongiorno. This is a scheduled Codex warm-up ping for the work window. Reply with one short sentence confirming the window is active. Do not inspect files. Do not run tools.'"
+CODEX_PING_COMMAND="codex exec --ephemeral --skip-git-repo-check --ignore-user-config --model gpt-5.4-mini -C /tmp ping"
 TELEGRAM_BOT_TOKEN='...'
 TELEGRAM_CHAT_ID='<chat_id>'
 TELEGRAM_ALLOWED_USER_IDS='[123456789]'
 CODEX_PING_REPORT_FORMAT='minimal'
+CODEX_PING_KEEP_LOG='0'
 CODEX_RESET_CREDITS_TIMEOUT='20'
 CODEX_PRIMARY_WARN_PERCENT='90'
 CODEX_WEEKLY_WARN_PERCENT='95'
@@ -84,6 +85,7 @@ Nota operativa:
 - `--status-only` non lancia `codex exec`, quindi non apre la finestra delle 5h.
 - Senza `--status-only`, il ping reale apre/aggiorna la finestra delle 5h.
 - `--dry-run` evita solo l'invio Telegram; il ping reale viene comunque eseguito se non passi `--status-only`.
+- `CODEX_PING_KEEP_LOG=1` conserva il log temporaneo indicato nel recap; utile quando vuoi verificare stdout/stderr completi del cron.
 - `CODEX_RESET_CREDIT_WARN_DAYS` controlla l'alert quando un reset manuale disponibile e' vicino alla scadenza; usa `0` per disabilitarlo.
 
 ## Cron
