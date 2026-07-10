@@ -7,7 +7,12 @@ from datetime import datetime, timedelta
 
 import telegram_client
 from codex_status import CodexAccountSnapshot, parse_reset_credits
-from report_format import build_alerts, format_alert_minimal, format_reset_credits_minimal
+from report_format import (
+    build_alerts,
+    build_full_summary,
+    format_alert_minimal,
+    format_reset_credits_minimal,
+)
 
 
 class CodexPingHelpersTest(unittest.TestCase):
@@ -84,6 +89,31 @@ class CodexPingHelpersTest(unittest.TestCase):
         self.assertEqual(telegram_client.parse_allowed_user_ids("[1, 2]", "9"), {1, 2})
         self.assertEqual(telegram_client.parse_allowed_user_ids("3,4", "9"), {3, 4})
         self.assertEqual(telegram_client.parse_allowed_user_ids("", "123"), {123})
+
+    def test_full_summary_exposes_protocol_compatibility_warning(self) -> None:
+        now = datetime.now().astimezone()
+        run = type(
+            "Run",
+            (),
+            {
+                "finished_at": now,
+                "returncode": 0,
+                "command": "status-only",
+                "shell": "n/a",
+                "stdout": "",
+                "stderr": "",
+            },
+        )()
+        snapshot = CodexAccountSnapshot(
+            logged_in=True,
+            requires_openai_auth=False,
+            compatibility_warnings=("alternate payload",),
+        )
+
+        summary = build_full_summary(run, snapshot, [])
+
+        self.assertIn("Codex compatibility warnings:", summary)
+        self.assertIn("- alternate payload", summary)
 
 
 if __name__ == "__main__":
