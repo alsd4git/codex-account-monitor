@@ -417,6 +417,7 @@ def build_json_report(result: ReportResult) -> Dict[str, Any]:
             "primary": serialize_window(snapshot.primary),
             "secondary": serialize_window(snapshot.secondary),
         },
+        "compatibility_warnings": list(snapshot.compatibility_warnings),
         "alerts": result.alerts,
         "summary": result.summary,
     }

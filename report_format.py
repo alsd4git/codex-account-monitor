@@ -217,6 +217,10 @@ def build_full_summary(run, snapshot: CodexAccountSnapshot, alerts: list[str]) -
         if not snapshot.primary and not snapshot.secondary:
             lines.append("Rate limits: unavailable (no quota data returned)")
 
+    if snapshot.compatibility_warnings:
+        lines.append("Codex compatibility warnings:")
+        lines.extend(f"- {warning}" for warning in snapshot.compatibility_warnings)
+
     return "\n".join(lines)
 
 

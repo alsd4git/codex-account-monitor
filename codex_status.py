@@ -21,6 +21,7 @@ from urllib import error, request
 APP_NAME = "codex_ping_report"
 DEFAULT_CODEX_BIN = "codex"
 CODEX_RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
+CODEX_APP_SERVER_PROTOCOL_VERSION = "2026-06"
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,7 @@ class CodexAccountSnapshot:
     reset_credits_error: Optional[str] = None
     raw_account: Optional[Dict[str, Any]] = None
     raw_rate_limits: Optional[Dict[str, Any]] = None
+    compatibility_warnings: tuple[str, ...] = ()
 
     @property
     def auth_status_label(self) -> str:
@@ -206,8 +208,11 @@ def parse_reset_credits(payload: Dict[str, Any]) -> CodexRateLimitResetCredits:
 
 def fetch_reset_credits(timeout: int) -> CodexRateLimitResetCredits:
     tokens = load_codex_auth_tokens()
+    endpoint = os.environ.get("CODEX_RESET_CREDITS_URL", CODEX_RESET_CREDITS_URL).strip()
+    if not endpoint:
+        endpoint = CODEX_RESET_CREDITS_URL
     req = request.Request(
-        CODEX_RESET_CREDITS_URL,
+        endpoint,
         headers={
             "Authorization": f"Bearer {tokens['access_token']}",
             "ChatGPT-Account-ID": tokens["account_id"],
@@ -220,6 +225,15 @@ def fetch_reset_credits(timeout: int) -> CodexRateLimitResetCredits:
     payload = json.loads(body)
     if not isinstance(payload, dict):
         raise RuntimeError("Codex reset-credit endpoint returned a non-object payload")
+    # Desktop/backend releases have returned both a bare object and an object
+    # wrapped in `data` or `result`. Keep this optional endpoint best-effort.
+    for wrapper in ("data", "result"):
+        wrapped = payload.get(wrapper)
+        if isinstance(wrapped, dict) and (
+            "credits" in wrapped or "available_count" in wrapped
+        ):
+            payload = wrapped
+            break
     return parse_reset_credits(payload)
 
 
@@ -316,8 +330,12 @@ def call_codex_app_server(timeout: int, codex_bin: str) -> Dict[str, Any]:
             raise RuntimeError("codex app-server did not respond to initialize")
 
         send(json_rpc_request("initialized", None, {}))
-        send(json_rpc_request("account/read", 2, {"refreshToken": True}))
-        send(json_rpc_request("account/rateLimits/read", 3, {}))
+        account_method = os.environ.get("CODEX_ACCOUNT_METHOD", "account/read").strip()
+        rate_limits_method = os.environ.get(
+            "CODEX_RATE_LIMITS_METHOD", "account/rateLimits/read"
+        ).strip()
+        send(json_rpc_request(account_method or "account/read", 2, {"refreshToken": True}))
+        send(json_rpc_request(rate_limits_method or "account/rateLimits/read", 3, {}))
         read_until({2, 3}, time.time() + timeout)
     finally:
         try:
@@ -407,8 +425,20 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
 
     account_result = account_response.get("result")
     rate_result = rate_response.get("result")
+    compatibility_warnings: list[str] = []
+    if isinstance(account_result, dict) and isinstance(account_result.get("data"), dict):
+        account_result = account_result["data"]
+        compatibility_warnings.append("account/read result used the data envelope")
+    if isinstance(rate_result, dict) and isinstance(rate_result.get("data"), dict):
+        rate_result = rate_result["data"]
+        compatibility_warnings.append("rate-limits result used the data envelope")
     account = account_result.get("account") if isinstance(account_result, dict) else None
-    requires_auth = bool(account_result.get("requiresOpenaiAuth")) if isinstance(account_result, dict) else True
+    requires_auth_value = None
+    if isinstance(account_result, dict):
+        requires_auth_value = account_result.get(
+            "requiresOpenaiAuth", account_result.get("requires_openai_auth")
+        )
+    requires_auth = bool(requires_auth_value) if requires_auth_value is not None else not bool(account)
 
     logged_in = bool(account)
     auth_mode = account.get("type") if isinstance(account, dict) else None
@@ -418,16 +448,47 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
     primary = None
     secondary = None
     credits = None
+    rate_limits = None
     if isinstance(rate_result, dict):
         rate_limits = rate_result.get("rateLimits")
+        if not isinstance(rate_limits, dict):
+            rate_limits = rate_result.get("rate_limits")
         if not isinstance(rate_limits, dict):
             by_id = rate_result.get("rateLimitsByLimitId")
             if isinstance(by_id, dict):
                 rate_limits = by_id.get("codex")
+                if not isinstance(rate_limits, dict):
+                    candidates = [
+                        (limit_id, value)
+                        for limit_id, value in by_id.items()
+                        if isinstance(value, dict)
+                    ]
+                    if len(candidates) == 1:
+                        limit_id, rate_limits = candidates[0]
+                        compatibility_warnings.append(
+                            f"rate limits used the unrecognized limit id {limit_id!r}"
+                        )
+                    elif len(candidates) > 1:
+                        compatibility_warnings.append(
+                            "rate limits exposed multiple unknown limit ids; quota selection skipped"
+                        )
+        if not isinstance(rate_limits, dict) and any(
+            key in rate_result for key in ("primary", "secondary", "credits")
+        ):
+            rate_limits = rate_result
+            compatibility_warnings.append("rate-limits result used a flat payload")
         if isinstance(rate_limits, dict):
             primary = parse_rate_window("5h", rate_limits.get("primary"))
             secondary = parse_rate_window("weekly", rate_limits.get("secondary"))
             credits = parse_credits(rate_limits.get("credits"))
+            if rate_limits and not (primary or secondary or credits):
+                compatibility_warnings.append(
+                    f"malformed rate-limits payload for protocol {CODEX_APP_SERVER_PROTOCOL_VERSION}"
+                )
+        elif rate_result and not rate_error:
+            compatibility_warnings.append(
+                f"unrecognized rate-limits payload for protocol {CODEX_APP_SERVER_PROTOCOL_VERSION}"
+            )
 
     if account_error is None and error_text and not logged_in:
         account_error = error_text
@@ -448,7 +509,8 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
         secondary=secondary,
         credits=credits,
         raw_account=account if isinstance(account, dict) else None,
-        raw_rate_limits=rate_result.get("rateLimits") if isinstance(rate_result, dict) else None,
+        raw_rate_limits=rate_limits if isinstance(rate_limits, dict) else None,
+        compatibility_warnings=tuple(compatibility_warnings),
     )
 
 
