@@ -48,7 +48,7 @@ from codex_status import (
 APP_NAME = "codex_ping_report"
 DEFAULT_COMMAND = (
     "codex exec --ephemeral --skip-git-repo-check --ignore-user-config "
-    "--model gpt-5.4-mini -C /tmp ping"
+    "--model gpt-5.6-luna -C /tmp -c 'model_reasoning_effort=\"low\"' ping"
 )
 DEFAULT_SHELL = "bash"
 DEFAULT_COMMAND_TIMEOUT = 2 * 60 * 60
