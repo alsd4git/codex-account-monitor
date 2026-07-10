@@ -30,7 +30,7 @@ chmod 600 .env
 Poi compila dentro `.env`:
 
 ```bash
-CODEX_PING_COMMAND="codex exec --ephemeral --skip-git-repo-check --ignore-user-config --model gpt-5.4-mini -C /tmp ping"
+CODEX_PING_COMMAND="codex exec --ephemeral --skip-git-repo-check --ignore-user-config --model gpt-5.6-luna -C /tmp -c 'model_reasoning_effort=\"low\"' ping"
 TELEGRAM_BOT_TOKEN='...'
 TELEGRAM_CHAT_ID='<chat_id>'
 TELEGRAM_ALLOWED_USER_IDS='[123456789]'
