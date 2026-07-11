@@ -16,7 +16,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--uv-bin",
-        default=shutil.which("uv") or "/usr/bin/env uv",
+        default=shutil.which("uv") or "uv",
         help="uv executable used by systemd. Default: first uv on PATH.",
     )
     parser.add_argument(
@@ -41,9 +41,20 @@ def service_dir() -> Path:
     return Path.home() / ".config" / "systemd" / "user"
 
 
+def systemd_quote(value: str) -> str:
+    """Quote one systemd.exec argument without relying on shell syntax."""
+    if not value.strip():
+        raise ValueError("systemd argument must not be empty")
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'"{escaped}"'
+
+
 def unit_text(uv_bin: str) -> str:
     project_dir = Path(__file__).resolve().parent
     script_path = project_dir / "codex_ping_report.py"
+    if not uv_bin.strip():
+        raise ValueError("--uv-bin must not be empty")
+    uv_command = systemd_quote(uv_bin)
     return f"""[Unit]
 Description=Codex Ping Telegram bot listener
 After=network-online.target
@@ -51,8 +62,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory={project_dir}
-ExecStart={uv_bin} run --script {script_path} --listen
+WorkingDirectory={systemd_quote(str(project_dir))}
+ExecStart={uv_command} run --script {systemd_quote(str(script_path))} --listen
 Restart=on-failure
 RestartSec=10
 Environment=PYTHONUNBUFFERED=1
@@ -94,6 +105,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"install_systemd_user failed: {exc}", file=sys.stderr)
         raise SystemExit(1)
