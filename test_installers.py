@@ -1,0 +1,132 @@
+"""Tests for cron and systemd installers without changing the host."""
+
+from __future__ import annotations
+
+import argparse
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import install_codex_remote_control_systemd_user as remote_installer
+import install_cron as cron_installer
+import install_systemd_user as systemd_installer
+
+
+class CronInstallerTest(unittest.TestCase):
+    def test_build_block_quotes_every_shell_path(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
+            fake_module = Path(directory) / "install_cron.py"
+            with mock.patch.object(cron_installer, "__file__", str(fake_module)):
+                block = cron_installer.build_block(
+                    ["08:05"],
+                    "/opt/uv tools/uv",
+                    "/tmp/codex ping.log",
+                    "/tmp/codex ping.env",
+                )
+
+        self.assertIn("cd '" + directory + "'", block)
+        self.assertIn("'/opt/uv tools/uv' run --script", block)
+        self.assertIn("CODEX_PING_ENV_FILE='/tmp/codex ping.env'", block)
+        self.assertIn(">> '/tmp/codex ping.log' 2>&1", block)
+
+    def test_build_block_escapes_percent_for_cron(self) -> None:
+        block = cron_installer.build_block(
+            ["08:05"], "/opt/uv%stable", "/tmp/report%Y.log"
+        )
+
+        self.assertIn(r"/opt/uv\%stable", block)
+        self.assertIn(r"/tmp/report\%Y.log", block)
+
+    def test_main_dry_run_does_not_install_crontab(self) -> None:
+        args = argparse.Namespace(
+            times=["09:30"],
+            uv_bin="/usr/bin/uv",
+            log_path="/tmp/report.log",
+            env_file=None,
+            dry_run=True,
+        )
+        with (
+            mock.patch.object(cron_installer, "parse_args", return_value=args),
+            mock.patch.object(cron_installer, "current_crontab", return_value="MAILTO=a@b\n"),
+            mock.patch.object(cron_installer, "install_crontab") as install,
+            mock.patch("builtins.print"),
+        ):
+            self.assertEqual(cron_installer.main(), 0)
+        install.assert_not_called()
+
+    def test_install_crontab_passes_contents_on_stdin(self) -> None:
+        with mock.patch.object(cron_installer.subprocess, "run") as run:
+            cron_installer.install_crontab("managed\n")
+        run.assert_called_once_with(
+            ["crontab", "-"],
+            input="managed\n",
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+
+
+class SystemdInstallerTest(unittest.TestCase):
+    def test_systemd_quote_escapes_backslash_quote_and_specifier(self) -> None:
+        self.assertEqual(
+            systemd_installer.systemd_quote('a\\b"c%d'),
+            '"a\\\\b\\"c%%d"',
+        )
+
+    def test_listener_unit_quotes_paths(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
+            fake_module = Path(directory) / "install_systemd_user.py"
+            with mock.patch.object(systemd_installer, "__file__", str(fake_module)):
+                unit = systemd_installer.unit_text("/opt/uv tools/uv")
+
+        self.assertIn('WorkingDirectory="' + directory + '"', unit)
+        self.assertIn('ExecStart="/opt/uv tools/uv" run --script', unit)
+        self.assertIn('"' + directory + '/codex_ping_report.py" --listen', unit)
+
+    def test_listener_unit_uses_systemd_escaping_not_shell_escaping(self) -> None:
+        unit = systemd_installer.unit_text('/opt/uv "quoted"/owner\'s/%stable/uv')
+
+        self.assertIn(
+            'ExecStart="/opt/uv \\"quoted\\"/owner\'s/%%stable/uv" run --script',
+            unit,
+        )
+        self.assertNotIn("'\\\"'\\\"'", unit)
+
+    def test_listener_install_targets_temporary_home(self) -> None:
+        args = argparse.Namespace(
+            uv_bin="/usr/bin/uv", service_name="test-listener.service", no_start=False, dry_run=False
+        )
+        with (
+            tempfile.TemporaryDirectory() as home,
+            mock.patch.object(systemd_installer, "parse_args", return_value=args),
+            mock.patch.object(Path, "home", return_value=Path(home)),
+            mock.patch.object(systemd_installer, "run_systemctl") as systemctl,
+        ):
+            self.assertEqual(systemd_installer.main(), 0)
+            unit = Path(home) / ".config/systemd/user/test-listener.service"
+            self.assertTrue(unit.is_file())
+        self.assertEqual(
+            systemctl.call_args_list,
+            [mock.call("daemon-reload"), mock.call("enable", args.service_name), mock.call("restart", args.service_name)],
+        )
+
+    def test_remote_control_no_start_does_not_restart(self) -> None:
+        args = argparse.Namespace(service_name="test-remote.service", no_start=True, dry_run=False)
+        with (
+            tempfile.TemporaryDirectory() as home,
+            mock.patch.object(remote_installer, "parse_args", return_value=args),
+            mock.patch.object(Path, "home", return_value=Path(home)),
+            mock.patch.object(remote_installer, "run_systemctl") as systemctl,
+        ):
+            self.assertEqual(remote_installer.main(), 0)
+            unit = Path(home) / ".config/systemd/user/test-remote.service"
+            self.assertTrue(unit.is_file())
+        self.assertEqual(
+            systemctl.call_args_list,
+            [mock.call("daemon-reload"), mock.call("enable", args.service_name)],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

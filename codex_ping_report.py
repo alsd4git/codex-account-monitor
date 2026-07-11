@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import shlex
 import subprocess
 import sys
@@ -277,6 +278,13 @@ def line_prefix(text: str) -> str:
     return text if text.endswith("\n") else f"{text}\n"
 
 
+def timeout_output_text(value: str | bytes | None) -> str:
+    """Normalize TimeoutExpired output, which may be bytes even in text mode."""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value or ""
+
+
 def run_command(command: str, shell: str, timeout: int, log_path: Path) -> CommandRun:
     started_at = datetime.now().astimezone()
     shell_command = [shell, "-lc", command]
@@ -287,13 +295,42 @@ def run_command(command: str, shell: str, timeout: int, log_path: Path) -> Comma
         text=True,
         encoding="utf-8",
         errors="replace",
+        start_new_session=True,
     )
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
         timed_out = False
     except subprocess.TimeoutExpired:
-        proc.kill()
-        stdout, stderr = proc.communicate()
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            stdout, stderr = proc.communicate(timeout=1)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                stdout, stderr = proc.communicate(timeout=1)
+            except subprocess.TimeoutExpired as exc:
+                # A descendant that deliberately created another session can
+                # still hold inherited pipe descriptors. Do not let it wedge
+                # the report after the managed process group has been killed.
+                stdout = timeout_output_text(exc.output)
+                stderr = timeout_output_text(exc.stderr)
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if proc.stderr is not None:
+                    proc.stderr.close()
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    # The managed process group has already received SIGKILL.
+                    # Preserve the timeout result even if an unusual Popen
+                    # implementation has not reaped the leader yet.
+                    pass
         timed_out = True
 
     finished_at = datetime.now().astimezone()

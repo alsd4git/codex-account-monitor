@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,13 +27,18 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--uv-bin",
-        default=shutil.which("uv") or "/usr/bin/env uv",
+        default=shutil.which("uv") or "uv",
         help="uv executable used by cron. Default: first uv on PATH.",
     )
     parser.add_argument(
         "--log-path",
         default=DEFAULT_LOG_PATH,
         help="Cron output log path. Default: %(default)s",
+    )
+    parser.add_argument(
+        "--env-file",
+        default=None,
+        help="Optional env file exposed as CODEX_PING_ENV_FILE.",
     )
     parser.add_argument(
         "--dry-run",
@@ -92,15 +98,36 @@ def strip_managed_block(crontab: str) -> str:
     return "\n".join(kept)
 
 
-def build_block(times: list[str], uv_bin: str, log_path: str) -> str:
+def shell_command(value: str) -> str:
+    """Quote the uv executable path for use by a shell."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError("--uv-bin must not be empty")
+    return shlex.quote(value)
+
+
+def cron_escape(command: str) -> str:
+    """Escape characters interpreted by cron before invoking the shell."""
+    return command.replace("%", r"\%")
+
+
+def build_block(
+    times: list[str], uv_bin: str, log_path: str, env_file: str | None = None
+) -> str:
     project_dir = Path(__file__).resolve().parent
     script_path = project_dir / "codex_ping_report.py"
-    command = f"cd {project_dir} && {uv_bin} run --script {script_path} >> {log_path} 2>&1"
+    environment = ""
+    if env_file:
+        environment = f"CODEX_PING_ENV_FILE={shlex.quote(str(Path(env_file).expanduser()))} "
+    command = (
+        f"cd {shlex.quote(str(project_dir))} && "
+        f"{environment}{shell_command(uv_bin)} run --script {shlex.quote(str(script_path))} "
+        f">> {shlex.quote(str(Path(log_path).expanduser()))} 2>&1"
+    )
 
     lines = [BEGIN_MARKER]
     for value in times:
         hour, minute = parse_time(value)
-        lines.append(f"{minute} {hour} * * * {command}")
+        lines.append(f"{minute} {hour} * * * {cron_escape(command)}")
     lines.append(END_MARKER)
     return "\n".join(lines)
 
@@ -119,7 +146,7 @@ def main() -> int:
     args = parse_args()
     times = args.times or list(DEFAULT_TIMES)
     crontab = strip_managed_block(current_crontab())
-    block = build_block(times, args.uv_bin, args.log_path)
+    block = build_block(times, args.uv_bin, args.log_path, args.env_file)
     next_crontab = f"{crontab}\n\n{block}\n" if crontab else f"{block}\n"
 
     if args.dry_run:

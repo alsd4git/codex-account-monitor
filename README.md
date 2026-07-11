@@ -106,6 +106,13 @@ Anteprima senza installare:
 uv run --script install_cron.py --dry-run
 ```
 
+Per usare un file di configurazione fuori dal repository, l'installer quota il
+percorso e imposta `CODEX_PING_ENV_FILE` nella singola entry cron:
+
+```bash
+uv run --script install_cron.py --env-file "/path/con spazi/codex.env"
+```
+
 Esempio manuale per le `08:00`:
 
 ```cron

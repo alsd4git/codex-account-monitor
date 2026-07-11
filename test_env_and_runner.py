@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import os
+import signal
+import shlex
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -63,7 +66,7 @@ class CommandRunnerTest(unittest.TestCase):
             self.assertIn("\n[stderr]\nstderr", log)
 
     def test_run_command_maps_timeout_to_124(self) -> None:
-        process = mock.Mock(returncode=-9)
+        process = mock.Mock(returncode=-signal.SIGTERM, pid=1234)
         process.communicate.side_effect = [
             subprocess.TimeoutExpired("cmd", 1),
             ("partial", "problem"),
@@ -71,12 +74,89 @@ class CommandRunnerTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             mock.patch.object(report.subprocess, "Popen", return_value=process),
+            mock.patch.object(report.os, "killpg") as killpg,
         ):
             result = report.run_command("slow", "bash", 1, Path(directory) / "run.log")
 
-        process.kill.assert_called_once()
+        killpg.assert_called_once_with(1234, signal.SIGTERM)
+        process.communicate.assert_has_calls([mock.call(timeout=1), mock.call(timeout=1)])
         self.assertEqual(result.returncode, 124)
         self.assertIn("command timed out", result.stderr)
+
+    def test_run_command_terminates_child_process_group(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            temp_dir = Path(directory)
+            child_pid_path = temp_dir / "child.pid"
+            term_marker = temp_dir / "child.term"
+            child_script = temp_dir / "child.sh"
+            child_script.write_text(
+                f"echo $$ > {shlex.quote(str(child_pid_path))}\n"
+                f"trap 'echo terminated > {shlex.quote(str(term_marker))}; exit 0' TERM\n"
+                "while :; do sleep 1; done\n",
+                encoding="utf-8",
+            )
+            command = f"bash {shlex.quote(str(child_script))} & wait"
+
+            started = time.monotonic()
+            result = report.run_command(command, "bash", 1, temp_dir / "run.log")
+
+            self.assertEqual(result.returncode, 124)
+            self.assertLess(time.monotonic() - started, 4)
+            self.assertTrue(child_pid_path.is_file())
+            self.assertTrue(term_marker.is_file(), "the child did not receive SIGTERM")
+
+    def test_run_command_escalates_timeout_to_sigkill(self) -> None:
+        process = mock.Mock(returncode=-signal.SIGKILL, pid=1234)
+        process.communicate.side_effect = [
+            subprocess.TimeoutExpired("cmd", 1),
+            subprocess.TimeoutExpired("cmd", 1),
+            ("partial", "problem"),
+        ]
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(report.subprocess, "Popen", return_value=process),
+            mock.patch.object(report.os, "killpg") as killpg,
+        ):
+            result = report.run_command("stuck", "bash", 1, Path(directory) / "run.log")
+
+        self.assertEqual(
+            killpg.call_args_list,
+            [mock.call(1234, signal.SIGTERM), mock.call(1234, signal.SIGKILL)],
+        )
+        self.assertEqual(result.returncode, 124)
+
+    def test_run_command_normalizes_byte_output_when_pipes_remain_open(self) -> None:
+        process = mock.Mock(returncode=-signal.SIGKILL, pid=1234)
+        process.stdout = mock.Mock()
+        process.stderr = mock.Mock()
+        final_timeout = subprocess.TimeoutExpired(
+            "cmd",
+            1,
+            output=b"partial \xff output",
+            stderr=b"problem \xfe",
+        )
+        process.communicate.side_effect = [
+            subprocess.TimeoutExpired("cmd", 1),
+            subprocess.TimeoutExpired("cmd", 1),
+            final_timeout,
+        ]
+        process.wait.side_effect = subprocess.TimeoutExpired("cmd", 1)
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(report.subprocess, "Popen", return_value=process),
+            mock.patch.object(report.os, "killpg"),
+        ):
+            log_path = Path(directory) / "run.log"
+            result = report.run_command("stuck", "bash", 1, log_path)
+            log = log_path.read_text(encoding="utf-8")
+
+        self.assertEqual(result.returncode, 124)
+        self.assertEqual(result.stdout, "partial � output")
+        self.assertIn("problem �", result.stderr)
+        self.assertIn("partial � output", log)
+        process.stdout.close.assert_called_once()
+        process.stderr.close.assert_called_once()
 
 
 if __name__ == "__main__":
