@@ -49,6 +49,14 @@ def systemd_quote(value: str) -> str:
     return f'"{escaped}"'
 
 
+def systemd_directory(value: str) -> str:
+    """Encode an absolute directory for a systemd path setting."""
+    path = Path(value)
+    if not path.is_absolute():
+        raise ValueError("systemd working directory must be absolute")
+    return str(path).replace("\\", "\\\\").replace(" ", "\\x20").replace("%", "%%")
+
+
 def unit_text(uv_bin: str) -> str:
     project_dir = Path(__file__).resolve().parent
     script_path = project_dir / "codex_ping_report.py"
@@ -62,8 +70,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory={systemd_quote(str(project_dir))}
-ExecStart={uv_command} run --script {systemd_quote(str(script_path))} --listen
+WorkingDirectory={systemd_directory(str(project_dir))}
+ExecStart={uv_command} run {systemd_quote(str(script_path))} --listen
 Restart=on-failure
 RestartSec=10
 Environment=PYTHONUNBUFFERED=1

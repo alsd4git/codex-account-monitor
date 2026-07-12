@@ -26,7 +26,7 @@ class CronInstallerTest(unittest.TestCase):
                 )
 
             self.assertIn("cd '" + str(Path(directory).resolve()) + "'", block)
-        self.assertIn("'/opt/uv tools/uv' run --script", block)
+        self.assertIn("'/opt/uv tools/uv' run", block)
         self.assertIn("CODEX_PING_ENV_FILE='/tmp/codex ping.env'", block)
         self.assertIn(">> '/tmp/codex ping.log' 2>&1", block)
 
@@ -80,8 +80,11 @@ class SystemdInstallerTest(unittest.TestCase):
             with mock.patch.object(systemd_installer, "__file__", str(fake_module)):
                 unit = systemd_installer.unit_text("/opt/uv tools/uv")
 
-            self.assertIn('WorkingDirectory="' + str(Path(directory).resolve()) + '"', unit)
-            self.assertIn('ExecStart="/opt/uv tools/uv" run --script', unit)
+            self.assertIn(
+                "WorkingDirectory=" + str(Path(directory).resolve()).replace(" ", "\\x20"),
+                unit,
+            )
+            self.assertIn('ExecStart="/opt/uv tools/uv" run', unit)
             self.assertIn(
                 '"' + str(Path(directory).resolve() / "codex_ping_report.py") + '" --listen',
                 unit,
@@ -91,7 +94,7 @@ class SystemdInstallerTest(unittest.TestCase):
         unit = systemd_installer.unit_text('/opt/uv "quoted"/owner\'s/%stable/uv')
 
         self.assertIn(
-            'ExecStart="/opt/uv \\"quoted\\"/owner\'s/%%stable/uv" run --script',
+            'ExecStart="/opt/uv \\"quoted\\"/owner\'s/%%stable/uv" run',
             unit,
         )
         self.assertNotIn("'\\\"'\\\"'", unit)

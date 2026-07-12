@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib import request
 
+from telegram_bot_core import parse_telegram_ids
+
 TELEGRAM_API_BASE = "https://api.telegram.org"
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 
@@ -134,8 +136,19 @@ def parse_allowed_ids(raw_value: str) -> set[int]:
 
 
 def parse_allowed_user_ids(raw_value: str) -> set[int]:
-    return parse_allowed_ids(raw_value)
+    return set(
+        parse_telegram_ids(
+            raw_value,
+            setting_name="TELEGRAM_ALLOWED_USER_IDS",
+            positive_only=True,
+        )
+    )
 
 
 def parse_allowed_chat_ids(raw_value: str, fallback_chat_id: str) -> set[int]:
-    return parse_allowed_ids(raw_value or fallback_chat_id)
+    return set(
+        parse_telegram_ids(
+            raw_value or fallback_chat_id,
+            setting_name="TELEGRAM_ALLOWED_CHAT_IDS",
+        )
+    )

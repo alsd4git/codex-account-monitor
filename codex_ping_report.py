@@ -38,6 +38,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib import error
 
+from telegram_bot_core import TelegramAccessPolicy, TelegramConfigurationError
+
 import report_format as report_formatter
 import telegram_client
 from codex_status import (
@@ -619,8 +621,7 @@ def cleanup_log(log_path: Path, keep_log: bool) -> None:
 def handle_telegram_message(
     args: argparse.Namespace,
     message: Dict[str, Any],
-    allowed_user_ids: set[int],
-    allowed_chat_ids: set[int],
+    access_policy: TelegramAccessPolicy,
 ) -> None:
     sender = message.get("from") if isinstance(message.get("from"), dict) else {}
     sender_id = sender.get("id")
@@ -628,10 +629,10 @@ def handle_telegram_message(
     chat_id = chat.get("id")
     text = str(message.get("text") or "").strip()
 
-    if not isinstance(sender_id, int) or sender_id not in allowed_user_ids:
+    if not access_policy.allows_user(sender_id):
         print(f"Rejected Telegram message from unauthorized user id: {sender_id}", file=sys.stderr)
         return
-    if not isinstance(chat_id, int) or chat_id not in allowed_chat_ids:
+    if not access_policy.allows_chat(chat_id):
         print(f"Rejected Telegram message from unauthorized chat id: {chat_id}", file=sys.stderr)
         return
 
@@ -686,16 +687,18 @@ def run_telegram_listener(args: argparse.Namespace) -> int:
     if not args.telegram_token:
         print("Telegram listener requires TELEGRAM_BOT_TOKEN.", file=sys.stderr)
         return 1
-    allowed_user_ids = telegram_client.parse_allowed_user_ids(args.telegram_allowed_user_ids)
-    if not allowed_user_ids:
-        print("Telegram listener requires TELEGRAM_ALLOWED_USER_IDS.", file=sys.stderr)
-        return 1
-    allowed_chat_ids = telegram_client.parse_allowed_chat_ids(
-        args.telegram_allowed_chat_ids,
-        args.telegram_chat_id,
-    )
-    if not allowed_chat_ids:
-        print("Telegram listener requires TELEGRAM_ALLOWED_CHAT_IDS or TELEGRAM_CHAT_ID.", file=sys.stderr)
+    try:
+        access_policy = TelegramAccessPolicy(
+            frozenset(telegram_client.parse_allowed_user_ids(args.telegram_allowed_user_ids)),
+            frozenset(
+                telegram_client.parse_allowed_chat_ids(
+                    args.telegram_allowed_chat_ids,
+                    args.telegram_chat_id,
+                )
+            ),
+        )
+    except TelegramConfigurationError as exc:
+        print(f"Telegram listener configuration error: {exc}", file=sys.stderr)
         return 1
 
     offset = None
@@ -707,7 +710,8 @@ def run_telegram_listener(args: argparse.Namespace) -> int:
 
     print(
         "Listening for Telegram commands from "
-        f"user ids: {sorted(allowed_user_ids)}, chat ids: {sorted(allowed_chat_ids)}"
+        f"user ids: {sorted(access_policy.allowed_user_ids)}, "
+        f"chat ids: {sorted(access_policy.allowed_chat_ids)}"
     )
     poll_timeout_errors = 0
     while True:
@@ -720,7 +724,7 @@ def run_telegram_listener(args: argparse.Namespace) -> int:
                     offset = update_id + 1
                 message = update.get("message")
                 if isinstance(message, dict):
-                    handle_telegram_message(args, message, allowed_user_ids, allowed_chat_ids)
+                    handle_telegram_message(args, message, access_policy)
         except KeyboardInterrupt:
             print("Telegram listener stopped.")
             return 0
