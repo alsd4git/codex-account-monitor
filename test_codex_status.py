@@ -169,7 +169,11 @@ class CodexStatusTest(unittest.TestCase):
                 return_value=Response({"data": {"available_count": 1, "credits": []}}),
             ) as urlopen,
             mock.patch.dict(
-                os.environ, {"CODEX_RESET_CREDITS_URL": "https://example.test/reset"}
+                os.environ,
+                {
+                    "CODEX_RESET_CREDITS_URL": "https://example.test/reset",
+                    "CODEX_ALLOW_CUSTOM_RESET_CREDITS_URL": "true",
+                },
             ),
         ):
             parsed = codex_status.fetch_reset_credits(4)
@@ -178,6 +182,15 @@ class CodexStatusTest(unittest.TestCase):
         request_arg = urlopen.call_args.args[0]
         self.assertEqual(request_arg.full_url, "https://example.test/reset")
         self.assertNotIn("secret", str(request_arg.full_url))
+
+    def test_fetch_reset_credits_rejects_an_untrusted_override(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"CODEX_RESET_CREDITS_URL": "https://example.test/reset"},
+            clear=True,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "trusted proxy"):
+                codex_status.validate_reset_credits_endpoint("https://example.test/reset")
 
     def test_load_auth_tokens_rejects_incomplete_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 from urllib import request
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
+MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 
 
 def post_json(token: str, method: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -29,6 +30,11 @@ def post_json(token: str, method: str, payload: Dict[str, Any]) -> Dict[str, Any
 
 
 def post_document(token: str, chat_id: str, caption: str, log_path: Path) -> Dict[str, Any]:
+    size = log_path.stat().st_size
+    if size > MAX_DOCUMENT_BYTES:
+        raise RuntimeError(
+            f"refusing to upload {size} byte log; maximum Telegram document size is {MAX_DOCUMENT_BYTES} bytes"
+        )
     url = f"{TELEGRAM_API_BASE}/bot{token}/sendDocument"
     boundary = uuid.uuid4().hex
     crlf = b"\r\n"
@@ -105,7 +111,7 @@ def get_updates(token: str, offset: Optional[int], timeout: int) -> list[Dict[st
     return result if isinstance(result, list) else []
 
 
-def parse_allowed_user_ids(raw_value: str, fallback_chat_id: str) -> set[int]:
+def parse_allowed_ids(raw_value: str) -> set[int]:
     raw_value = raw_value.strip()
     values: list[Any]
     if raw_value:
@@ -115,8 +121,6 @@ def parse_allowed_user_ids(raw_value: str, fallback_chat_id: str) -> set[int]:
             values = [item.strip() for item in raw_value.split(",")]
         else:
             values = parsed if isinstance(parsed, list) else [parsed]
-    elif fallback_chat_id.strip().lstrip("-").isdigit():
-        values = [fallback_chat_id.strip()]
     else:
         values = []
 
@@ -127,3 +131,11 @@ def parse_allowed_user_ids(raw_value: str, fallback_chat_id: str) -> set[int]:
         except (TypeError, ValueError):
             continue
     return allowed
+
+
+def parse_allowed_user_ids(raw_value: str) -> set[int]:
+    return parse_allowed_ids(raw_value)
+
+
+def parse_allowed_chat_ids(raw_value: str, fallback_chat_id: str) -> set[int]:
+    return parse_allowed_ids(raw_value or fallback_chat_id)
