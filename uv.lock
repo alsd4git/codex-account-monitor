@@ -11,9 +11,9 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "telegram-bot-core", git = "https://github.com/alsd4git/telegram-bot-core.git?rev=275f868" }]
+requires-dist = [{ name = "telegram-bot-core", git = "https://github.com/alsd4git/telegram-bot-core.git?rev=a5b553d" }]
 
 [[package]]
 name = "telegram-bot-core"
 version = "0.1.0"
-source = { git = "https://github.com/alsd4git/telegram-bot-core.git?rev=275f868#275f86879f85528face67c90b82b3dac69bd46fe" }
+source = { git = "https://github.com/alsd4git/telegram-bot-core.git?rev=a5b553d#a5b553dd8668fcaa0209976dea8a0604e4a32e20" }

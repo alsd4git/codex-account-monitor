@@ -8,29 +8,25 @@ from pathlib import Path
 from unittest import mock
 
 import telegram_client
-from test_codex_status import Response
 
 
 class TelegramClientTest(unittest.TestCase):
-    def test_post_json_builds_bot_api_request(self) -> None:
-        with mock.patch.object(
-            telegram_client.request,
-            "urlopen",
-            return_value=Response({"ok": True, "result": {}}),
-        ) as urlopen:
+    def test_post_json_delegates_to_shared_bot_api_client(self) -> None:
+        with mock.patch.object(telegram_client, "TelegramBotApi") as api:
             telegram_client.post_json(
                 "TOKEN", "sendMessage", {"chat_id": "1", "text": "hello"}
             )
 
-        req = urlopen.call_args.args[0]
-        self.assertEqual(req.full_url, "https://api.telegram.org/botTOKEN/sendMessage")
-        self.assertIn(b'"text": "hello"', req.data)
+        api.assert_called_once_with("TOKEN")
+        api.return_value.call.assert_called_once_with(
+            "sendMessage", {"chat_id": "1", "text": "hello"}
+        )
 
     def test_post_json_rejects_api_error(self) -> None:
         with mock.patch.object(
-            telegram_client.request,
-            "urlopen",
-            return_value=Response({"ok": False, "description": "bad"}),
+            telegram_client.TelegramBotApi,
+            "call",
+            side_effect=RuntimeError("sendMessage: bad"),
         ):
             with self.assertRaisesRegex(RuntimeError, "sendMessage"):
                 telegram_client.post_json("TOKEN", "sendMessage", {})
@@ -78,7 +74,7 @@ class TelegramClientTest(unittest.TestCase):
 
     def test_get_updates_normalizes_invalid_result(self) -> None:
         with mock.patch.object(
-            telegram_client, "post_json", return_value={"ok": True, "result": {}}
+            telegram_client.TelegramBotApi, "get_updates", return_value=[]
         ):
             self.assertEqual(telegram_client.get_updates("token", 3, 10), [])
 
