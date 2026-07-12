@@ -63,7 +63,7 @@ export CODEX_BIN=/path/to/codex
 ## Uso con `uv`
 
 ```bash
-uv run --script codex_ping_report.py
+uv run codex_ping_report.py
 ```
 
 Senza un `.env`, lo script stampa solo il recap locale e salva comunque il log temporaneo.
@@ -71,19 +71,19 @@ Senza un `.env`, lo script stampa solo il recap locale e salva comunque il log t
 Per un test rapido senza inviare Telegram:
 
 ```bash
-uv run --script codex_ping_report.py --dry-run
+uv run codex_ping_report.py --dry-run
 ```
 
 Per leggere solo login, crediti e limiti senza lanciare il ping:
 
 ```bash
-uv run --script codex_ping_report.py --status-only --dry-run
+uv run codex_ping_report.py --status-only --dry-run
 ```
 
 Per leggere crediti, reset manuali e limiti in formato JSON:
 
 ```bash
-uv run --script codex_ping_report.py --status-only --dry-run --json
+uv run codex_ping_report.py --status-only --dry-run --json
 ```
 
 Nota operativa:
@@ -99,33 +99,33 @@ Nota operativa:
 Installa o aggiorna il blocco cron gestito:
 
 ```bash
-uv run --script install_cron.py
+uv run install_cron.py
 ```
 
 Anteprima senza installare:
 
 ```bash
-uv run --script install_cron.py --dry-run
+uv run install_cron.py --dry-run
 ```
 
 Per usare un file di configurazione fuori dal repository, l'installer quota il
 percorso e imposta `CODEX_PING_ENV_FILE` nella singola entry cron:
 
 ```bash
-uv run --script install_cron.py --env-file "/path/con spazi/codex.env"
+uv run install_cron.py --env-file "/path/con spazi/codex.env"
 ```
 
 Esempio manuale per le `08:00`:
 
 ```cron
-0 8 * * * cd /path/to/codex-account-monitor && /path/to/uv run --script /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 8 * * * cd /path/to/codex-account-monitor && /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
 ```
 
 Se vuoi passare un env file diverso dal default:
 
 ```cron
-0 8 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run --script /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
-0 18 * * * cd /path/to/codex-account-monitor && /path/to/uv run --script /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 8 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 18 * * * cd /path/to/codex-account-monitor && /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
 ```
 
 Il report minimale è già formattato a blocchi con una sintesi leggibile in chat.
@@ -133,7 +133,7 @@ Il report minimale è già formattato a blocchi con una sintesi leggibile in cha
 Per il report completo invece:
 
 ```bash
-CODEX_PING_REPORT_FORMAT=full uv run --script codex_ping_report.py
+CODEX_PING_REPORT_FORMAT=full uv run codex_ping_report.py
 ```
 
 ## Listener Telegram
@@ -141,7 +141,7 @@ CODEX_PING_REPORT_FORMAT=full uv run --script codex_ping_report.py
 Puoi avviare un listener Telegram con:
 
 ```bash
-uv run --script codex_ping_report.py --listen
+uv run codex_ping_report.py --listen
 ```
 
 Comandi supportati:
@@ -175,7 +175,7 @@ Gli alias operativi non pubblicizzati sono `/limits` per `/status`, `/remote` e 
 Per una prova veloce:
 
 ```bash
-nohup uv run --script codex_ping_report.py --listen >> /tmp/codex_ping.listener.log 2>&1 &
+nohup uv run codex_ping_report.py --listen >> /tmp/codex_ping.listener.log 2>&1 &
 ```
 
 Per un servizio permanente, `systemd --user` e' piu' affidabile di `nohup`.
@@ -187,19 +187,19 @@ Il listener puo' essere installato come servizio dell'utente corrente. Continua 
 Anteprima della unit generata:
 
 ```bash
-uv run --script install_systemd_user.py --dry-run
+uv run install_systemd_user.py --dry-run
 ```
 
 Installa, abilita e avvia il servizio:
 
 ```bash
-uv run --script install_systemd_user.py
+uv run install_systemd_user.py
 ```
 
 Installa e abilita senza avviare subito:
 
 ```bash
-uv run --script install_systemd_user.py --no-start
+uv run install_systemd_user.py --no-start
 ```
 
 Comandi utili:
@@ -226,13 +226,13 @@ Se `systemctl --user` non trova il bus utente in una sessione SSH minimale, rien
 Anteprima della unit:
 
 ```bash
-uv run --script install_codex_remote_control_systemd_user.py --dry-run
+uv run install_codex_remote_control_systemd_user.py --dry-run
 ```
 
 Installa, abilita e avvia:
 
 ```bash
-uv run --script install_codex_remote_control_systemd_user.py
+uv run install_codex_remote_control_systemd_user.py
 ```
 
 La unit usa `Restart=on-failure`: se il processo crasha viene riavviato, ma non fa restart periodici. Se la macchina sparisce dall'app ChatGPT mentre il processo risulta ancora vivo, riavvia manualmente il servizio.
@@ -289,7 +289,7 @@ Check rapidi:
 ```bash
 python3 -m py_compile codex_ping_report.py codex_status.py telegram_client.py report_format.py test_codex_ping.py install_cron.py install_systemd_user.py install_codex_remote_control_systemd_user.py
 python3 -m unittest -v
-uv run --script codex_ping_report.py --status-only --dry-run
+uv run codex_ping_report.py --status-only --dry-run
 ```
 
 ## Security

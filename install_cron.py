@@ -120,7 +120,7 @@ def build_block(
         environment = f"CODEX_PING_ENV_FILE={shlex.quote(str(Path(env_file).expanduser()))} "
     command = (
         f"cd {shlex.quote(str(project_dir))} && "
-        f"{environment}{shell_command(uv_bin)} run --script {shlex.quote(str(script_path))} "
+        f"{environment}{shell_command(uv_bin)} run {shlex.quote(str(script_path))} "
         f">> {shlex.quote(str(Path(log_path).expanduser()))} 2>&1"
     )
 
