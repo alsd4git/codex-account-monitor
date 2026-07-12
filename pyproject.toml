@@ -2,10 +2,13 @@
 name = "codex-account-monitor"
 version = "0.1.0"
 description = "Codex account monitoring with optional Telegram reporting"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 dependencies = [
-  "telegram-bot-core @ git+ssh://git@github.com/alsd4git/telegram-bot-core.git@04b101f6d9ae69e62966ecbec8a6b6b7bdb7ceae",
+  "telegram-bot-core",
 ]
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+telegram-bot-core = { git = "https://github.com/alsd4git/telegram-bot-core.git", rev = "275f868" }
