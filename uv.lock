@@ -1,6 +1,6 @@
 version = 1
 revision = 3
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 
 [[package]]
 name = "codex-account-monitor"
@@ -11,9 +11,9 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "telegram-bot-core", git = "ssh://git@github.com/alsd4git/telegram-bot-core.git?rev=04b101f6d9ae69e62966ecbec8a6b6b7bdb7ceae" }]
+requires-dist = [{ name = "telegram-bot-core", git = "https://github.com/alsd4git/telegram-bot-core.git?rev=275f868" }]
 
 [[package]]
 name = "telegram-bot-core"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/alsd4git/telegram-bot-core.git?rev=04b101f6d9ae69e62966ecbec8a6b6b7bdb7ceae#04b101f6d9ae69e62966ecbec8a6b6b7bdb7ceae" }
+source = { git = "https://github.com/alsd4git/telegram-bot-core.git?rev=275f868#275f86879f85528face67c90b82b3dac69bd46fe" }
