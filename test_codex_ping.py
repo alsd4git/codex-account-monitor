@@ -86,9 +86,13 @@ class CodexPingHelpersTest(unittest.TestCase):
         self.assertIn("Reset manuale in scadenza:", format_alert_minimal(alerts[0]))
 
     def test_parse_allowed_user_ids(self) -> None:
-        self.assertEqual(telegram_client.parse_allowed_user_ids("[1, 2]", "9"), {1, 2})
-        self.assertEqual(telegram_client.parse_allowed_user_ids("3,4", "9"), {3, 4})
-        self.assertEqual(telegram_client.parse_allowed_user_ids("", "123"), {123})
+        self.assertEqual(telegram_client.parse_allowed_user_ids("[1, 2]"), {1, 2})
+        self.assertEqual(telegram_client.parse_allowed_user_ids("3,4"), {3, 4})
+        self.assertEqual(telegram_client.parse_allowed_user_ids(""), set())
+
+    def test_parse_allowed_chat_ids_uses_the_configured_target_by_default(self) -> None:
+        self.assertEqual(telegram_client.parse_allowed_chat_ids("", "-123"), {-123})
+        self.assertEqual(telegram_client.parse_allowed_chat_ids("[1, -2]", "-123"), {1, -2})
 
     def test_full_summary_exposes_protocol_compatibility_warning(self) -> None:
         now = datetime.now().astimezone()

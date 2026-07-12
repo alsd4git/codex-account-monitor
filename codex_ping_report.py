@@ -9,6 +9,7 @@ Environment variables:
   TELEGRAM_BOT_TOKEN   Telegram bot token used to post the recap/log.
   TELEGRAM_CHAT_ID     Target chat id (for example a private chat id or group id).
   TELEGRAM_ALLOWED_USER_IDS  Comma-separated or JSON list of Telegram user ids allowed to use --listen.
+  TELEGRAM_ALLOWED_CHAT_IDS  Comma-separated or JSON list of chat ids allowed to use --listen.
   CODEX_PING_COMMAND   Shell command to run (default: low-cost Codex ping).
   CODEX_PING_SHELL     Shell binary used for the command (default: "bash").
   CODEX_PING_TIMEOUT   Seconds to allow the command to run (default: 7200).
@@ -124,11 +125,6 @@ def parse_args() -> argparse.Namespace:
         help="Keep the temporary log file on disk after upload.",
     )
     parser.add_argument(
-        "--telegram-token",
-        default=os.environ.get("TELEGRAM_BOT_TOKEN", ""),
-        help="Telegram bot token. Default: TELEGRAM_BOT_TOKEN",
-    )
-    parser.add_argument(
         "--telegram-chat-id",
         default=os.environ.get("TELEGRAM_CHAT_ID", ""),
         help="Telegram chat id. Default: TELEGRAM_CHAT_ID",
@@ -158,6 +154,11 @@ def parse_args() -> argparse.Namespace:
         "--telegram-allowed-user-ids",
         default=os.environ.get("TELEGRAM_ALLOWED_USER_IDS", ""),
         help="Comma-separated or JSON list of Telegram user ids allowed to use --listen.",
+    )
+    parser.add_argument(
+        "--telegram-allowed-chat-ids",
+        default=os.environ.get("TELEGRAM_ALLOWED_CHAT_IDS", ""),
+        help="Comma-separated or JSON list of Telegram chat ids allowed to use --listen.",
     )
     parser.add_argument(
         "--telegram-replay-updates",
@@ -198,6 +199,7 @@ def parse_args() -> argparse.Namespace:
         default=float(os.environ.get("CODEX_RESET_CREDIT_WARN_DAYS", DEFAULT_RESET_CREDIT_WARN_DAYS)),
         help="Warn when an available manual reset expires within this many days. Use 0 to disable. Default: %(default)s",
     )
+    parser.set_defaults(telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN", ""))
     return parser.parse_args()
 
 
@@ -581,8 +583,10 @@ def telegram_help_text() -> str:
 
 
 def make_log_path() -> Path:
-    timestamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f")
-    return Path(tempfile.gettempdir()) / f"codex_ping-{timestamp}.log"
+    file_descriptor, filename = tempfile.mkstemp(prefix="codex_ping-", suffix=".log")
+    os.close(file_descriptor)
+    os.chmod(filename, 0o600)
+    return Path(filename)
 
 
 def run_report(args: argparse.Namespace, status_only: bool, report_format: str) -> ReportResult:
@@ -612,7 +616,12 @@ def cleanup_log(log_path: Path, keep_log: bool) -> None:
         pass
 
 
-def handle_telegram_message(args: argparse.Namespace, message: Dict[str, Any], allowed_user_ids: set[int]) -> None:
+def handle_telegram_message(
+    args: argparse.Namespace,
+    message: Dict[str, Any],
+    allowed_user_ids: set[int],
+    allowed_chat_ids: set[int],
+) -> None:
     sender = message.get("from") if isinstance(message.get("from"), dict) else {}
     sender_id = sender.get("id")
     chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
@@ -622,8 +631,8 @@ def handle_telegram_message(args: argparse.Namespace, message: Dict[str, Any], a
     if not isinstance(sender_id, int) or sender_id not in allowed_user_ids:
         print(f"Rejected Telegram message from unauthorized user id: {sender_id}", file=sys.stderr)
         return
-    if chat_id is None:
-        print("Rejected Telegram message without chat id", file=sys.stderr)
+    if not isinstance(chat_id, int) or chat_id not in allowed_chat_ids:
+        print(f"Rejected Telegram message from unauthorized chat id: {chat_id}", file=sys.stderr)
         return
 
     command = text.split(maxsplit=1)[0].split("@", 1)[0].lower()
@@ -677,9 +686,16 @@ def run_telegram_listener(args: argparse.Namespace) -> int:
     if not args.telegram_token:
         print("Telegram listener requires TELEGRAM_BOT_TOKEN.", file=sys.stderr)
         return 1
-    allowed_user_ids = telegram_client.parse_allowed_user_ids(args.telegram_allowed_user_ids, args.telegram_chat_id)
+    allowed_user_ids = telegram_client.parse_allowed_user_ids(args.telegram_allowed_user_ids)
     if not allowed_user_ids:
-        print("Telegram listener requires TELEGRAM_ALLOWED_USER_IDS or numeric TELEGRAM_CHAT_ID.", file=sys.stderr)
+        print("Telegram listener requires TELEGRAM_ALLOWED_USER_IDS.", file=sys.stderr)
+        return 1
+    allowed_chat_ids = telegram_client.parse_allowed_chat_ids(
+        args.telegram_allowed_chat_ids,
+        args.telegram_chat_id,
+    )
+    if not allowed_chat_ids:
+        print("Telegram listener requires TELEGRAM_ALLOWED_CHAT_IDS or TELEGRAM_CHAT_ID.", file=sys.stderr)
         return 1
 
     offset = None
@@ -689,7 +705,10 @@ def run_telegram_listener(args: argparse.Namespace) -> int:
         if update_ids:
             offset = max(update_ids) + 1
 
-    print(f"Listening for Telegram commands from user ids: {sorted(allowed_user_ids)}")
+    print(
+        "Listening for Telegram commands from "
+        f"user ids: {sorted(allowed_user_ids)}, chat ids: {sorted(allowed_chat_ids)}"
+    )
     poll_timeout_errors = 0
     while True:
         try:
@@ -701,7 +720,7 @@ def run_telegram_listener(args: argparse.Namespace) -> int:
                     offset = update_id + 1
                 message = update.get("message")
                 if isinstance(message, dict):
-                    handle_telegram_message(args, message, allowed_user_ids)
+                    handle_telegram_message(args, message, allowed_user_ids, allowed_chat_ids)
         except KeyboardInterrupt:
             print("Telegram listener stopped.")
             return 0

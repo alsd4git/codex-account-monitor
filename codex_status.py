@@ -17,11 +17,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib import error, request
+from urllib.parse import urlparse
 
 APP_NAME = "codex_ping_report"
 DEFAULT_CODEX_BIN = "codex"
 CODEX_RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
 CODEX_APP_SERVER_PROTOCOL_VERSION = "2026-06"
+CODEX_RESET_CREDITS_ALLOWED_HOSTS = {"chatgpt.com"}
 
 
 @dataclass(frozen=True)
@@ -211,6 +213,7 @@ def fetch_reset_credits(timeout: int) -> CodexRateLimitResetCredits:
     endpoint = os.environ.get("CODEX_RESET_CREDITS_URL", CODEX_RESET_CREDITS_URL).strip()
     if not endpoint:
         endpoint = CODEX_RESET_CREDITS_URL
+    validate_reset_credits_endpoint(endpoint)
     req = request.Request(
         endpoint,
         headers={
@@ -235,6 +238,28 @@ def fetch_reset_credits(timeout: int) -> CodexRateLimitResetCredits:
             payload = wrapped
             break
     return parse_reset_credits(payload)
+
+
+def validate_reset_credits_endpoint(endpoint: str) -> None:
+    """Prevent accidental bearer-token delivery to an arbitrary endpoint."""
+    parsed = urlparse(endpoint)
+    hostname = (parsed.hostname or "").lower()
+    is_chatgpt_host = hostname in CODEX_RESET_CREDITS_ALLOWED_HOSTS or hostname.endswith(
+        ".chatgpt.com"
+    )
+    allow_custom = os.environ.get("CODEX_ALLOW_CUSTOM_RESET_CREDITS_URL", "").lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    if parsed.scheme != "https" or not hostname:
+        raise RuntimeError("CODEX_RESET_CREDITS_URL must be an absolute HTTPS URL")
+    if not is_chatgpt_host and not allow_custom:
+        raise RuntimeError(
+            "CODEX_RESET_CREDITS_URL must target chatgpt.com; set "
+            "CODEX_ALLOW_CUSTOM_RESET_CREDITS_URL=true only for a trusted proxy"
+        )
 
 
 def call_codex_app_server(timeout: int, codex_bin: str) -> Dict[str, Any]:

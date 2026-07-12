@@ -66,6 +66,16 @@ class TelegramClientTest(unittest.TestCase):
                     "token", "1", "summary", Path("log"), "full"
                 )
 
+    def test_post_document_rejects_an_oversized_log_before_reading_it(self) -> None:
+        log = Path("oversized.log")
+        with mock.patch.object(
+            Path,
+            "stat",
+            return_value=mock.Mock(st_size=telegram_client.MAX_DOCUMENT_BYTES + 1),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "refusing to upload"):
+                telegram_client.post_document("token", "1", "summary", log)
+
     def test_get_updates_normalizes_invalid_result(self) -> None:
         with mock.patch.object(
             telegram_client, "post_json", return_value={"ok": True, "result": {}}

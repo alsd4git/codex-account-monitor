@@ -34,6 +34,7 @@ CODEX_PING_COMMAND="codex exec --ephemeral --skip-git-repo-check --ignore-user-c
 TELEGRAM_BOT_TOKEN='...'
 TELEGRAM_CHAT_ID='<chat_id>'
 TELEGRAM_ALLOWED_USER_IDS='[123456789]'
+TELEGRAM_ALLOWED_CHAT_IDS='[-1001234567890]'
 CODEX_PING_REPORT_FORMAT='minimal'
 CODEX_PING_KEEP_LOG='0'
 CODEX_RESET_CREDITS_TIMEOUT='20'
@@ -42,9 +43,10 @@ CODEX_WEEKLY_WARN_PERCENT='95'
 CODEX_RESET_CREDIT_WARN_DAYS='7'
 ```
 
-Per compatibilita' con release future o distribuzioni proxy puoi sovrascrivere,
-senza modificare il codice, `CODEX_ACCOUNT_METHOD`, `CODEX_RATE_LIMITS_METHOD` e
-`CODEX_RESET_CREDITS_URL`. I default restano quelli della versione testata.
+Per compatibilita' con release future puoi sovrascrivere `CODEX_ACCOUNT_METHOD`
+e `CODEX_RATE_LIMITS_METHOD`. `CODEX_RESET_CREDITS_URL` accetta solo HTTPS su
+`chatgpt.com` e sottodomini: per un proxy fidato richiede anche
+`CODEX_ALLOW_CUSTOM_RESET_CREDITS_URL=true`, perché riceve un bearer token.
 
 Se vuoi usare un path diverso:
 
@@ -293,5 +295,7 @@ uv run --script codex_ping_report.py --status-only --dry-run
 ## Security
 
 - Non committare `.env`, token Telegram, chat id personali o output dei log.
-- Usa `TELEGRAM_CHAT_ID` solo per chat o gruppi esplicitamente autorizzati.
+- Il token Telegram viene letto solo da ambiente o env file, mai dalla command line.
+- Il listener richiede sia `TELEGRAM_ALLOWED_USER_IDS` sia chat autorizzate;
+  `TELEGRAM_CHAT_ID` è il default per `TELEGRAM_ALLOWED_CHAT_IDS`.
 - Evita comandi arbitrari via Telegram: aggiungi solo azioni esplicite e validate.
