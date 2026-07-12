@@ -1,4 +1,4 @@
-# codex_ping
+# Codex Account Monitor
 
 Template minimale in Python per:
 
@@ -118,14 +118,14 @@ uv run --script install_cron.py --env-file "/path/con spazi/codex.env"
 Esempio manuale per le `08:00`:
 
 ```cron
-0 8 * * * cd /path/to/codex_ping && /path/to/uv run --script /path/to/codex_ping/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 8 * * * cd /path/to/codex-account-monitor && /path/to/uv run --script /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
 ```
 
 Se vuoi passare un env file diverso dal default:
 
 ```cron
-0 8 * * * cd /path/to/codex_ping && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run --script /path/to/codex_ping/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
-0 18 * * * cd /path/to/codex_ping && /path/to/uv run --script /path/to/codex_ping/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 8 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run --script /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 18 * * * cd /path/to/codex-account-monitor && /path/to/uv run --script /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
 ```
 
 Il report minimale è già formattato a blocchi con una sintesi leggibile in chat.
