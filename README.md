@@ -155,19 +155,13 @@ Comandi supportati:
 - `/fullstatus` e `/fullping` inviano il report completo.
 - `/help` mostra i comandi.
 
-Testo per BotFather con `/setcommands`:
+Registra automaticamente il menu comandi mostrato da Telegram e BotFather:
 
-```text
-status - Legge login, crediti, reset manuali e limiti senza aprire la finestra 5h
-credits - Legge crediti e reset manuali
-ping - Esegue il ping reale e apre/aggiorna la finestra 5h
-services - Mostra lo stato dei servizi locali
-restartremote - Riavvia il servizio Codex remote-control
-fullresetcredits - Mostra grant e scadenza dei reset manuali
-fullstatus - Invia il report completo senza ping
-fullping - Esegue il ping reale e invia il report completo
-help - Mostra i comandi disponibili
+```bash
+uv run --locked codex_ping_report.py --sync-telegram-commands
 ```
+
+Il comando usa `TELEGRAM_BOT_TOKEN`, non avvia né il report né il listener ed è idempotente. In alternativa, puoi impostare manualmente gli stessi comandi in BotFather con `/mybots` → *Edit Bot* → *Edit Commands*.
 
 Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi cron e run manuali possono continuare a spedire messaggi. Evita pero' di avviare due listener o un webhook sullo stesso bot, perche' si contenderebbero gli update.
 Gli alias operativi non pubblicizzati sono `/limits` per `/status`, `/remote` e `/restartcodex` per `/restartremote`, e `/resetcredits` per `/fullresetcredits`.

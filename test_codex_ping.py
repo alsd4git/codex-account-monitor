@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import unittest
 from datetime import datetime, timedelta
+from unittest import mock
 
 import telegram_client
+import codex_ping_report as app
 from codex_status import CodexAccountSnapshot, parse_reset_credits
 from report_format import (
     build_alerts,
@@ -16,6 +18,18 @@ from report_format import (
 
 
 class CodexPingHelpersTest(unittest.TestCase):
+    def test_telegram_help_uses_the_registered_command_definitions(self) -> None:
+        help_text = app.telegram_help_text()
+
+        self.assertIn("/start - Avvia il bot e mostra la guida", help_text)
+        self.assertIn("/fullping - Esegue ping e report completo", help_text)
+
+    def test_sync_telegram_commands_uses_canonical_definitions(self) -> None:
+        with mock.patch.object(telegram_client, "set_commands") as set_commands:
+            app.sync_telegram_commands("TOKEN")
+
+        set_commands.assert_called_once_with("TOKEN", list(app.TELEGRAM_COMMANDS))
+
     def test_parse_reset_credits_sorts_by_expiry(self) -> None:
         parsed = parse_reset_credits(
             {

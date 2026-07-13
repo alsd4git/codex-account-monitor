@@ -31,6 +31,13 @@ class TelegramClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "sendMessage"):
                 telegram_client.post_json("TOKEN", "sendMessage", {})
 
+    def test_set_commands_delegates_to_shared_bot_api_client(self) -> None:
+        commands = [{"command": "help", "description": "Mostra la guida"}]
+        with mock.patch.object(telegram_client, "post_json") as post_json:
+            telegram_client.set_commands("TOKEN", commands)
+
+        post_json.assert_called_once_with("TOKEN", "setMyCommands", {"commands": commands})
+
     def test_full_report_attempts_message_and_document(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "log.txt"
