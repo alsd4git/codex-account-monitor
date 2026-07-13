@@ -66,6 +66,18 @@ DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
 DEFAULT_TELEGRAM_POLL_TIMEOUT = 30
 CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
 CODEX_PING_BOT_SERVICE = "codex-ping-bot.service"
+TELEGRAM_COMMANDS = (
+    {"command": "start", "description": "Avvia il bot e mostra la guida"},
+    {"command": "status", "description": "Legge login, crediti e limiti"},
+    {"command": "credits", "description": "Legge crediti e reset manuali"},
+    {"command": "ping", "description": "Esegue il ping Codex"},
+    {"command": "services", "description": "Mostra lo stato dei servizi"},
+    {"command": "restartremote", "description": "Riavvia Codex remote-control"},
+    {"command": "fullresetcredits", "description": "Mostra tutti i reset manuali"},
+    {"command": "fullstatus", "description": "Invia il report completo"},
+    {"command": "fullping", "description": "Esegue ping e report completo"},
+    {"command": "help", "description": "Mostra la guida ai comandi"},
+)
 
 
 @dataclass(frozen=True)
@@ -145,6 +157,11 @@ def parse_args() -> argparse.Namespace:
         "--listen-once",
         action="store_true",
         help="Poll Telegram once and exit. Useful for smoke tests.",
+    )
+    parser.add_argument(
+        "--sync-telegram-commands",
+        action="store_true",
+        help="Register the supported command menu with Telegram and exit.",
     )
     parser.add_argument(
         "--telegram-poll-timeout",
@@ -569,19 +586,15 @@ def is_expected_poll_timeout(exc: Exception) -> bool:
 
 def telegram_help_text() -> str:
     return "\n".join(
-        [
-            "Comandi disponibili:",
-            "/status - legge login, crediti, reset manuali e limiti senza aprire la finestra 5h",
-            "/credits - legge solo crediti e reset manuali",
-            "/ping - esegue il ping reale e apre/aggiorna la finestra 5h",
-            "/services - mostra lo stato dei servizi systemd utente",
-            "/restartremote - riavvia il servizio Codex remote-control",
-            "/fullresetcredits - mostra grant e scadenza dei reset manuali",
-            "/fullstatus - come /status, ma con report completo",
-            "/fullping - come /ping, ma con report completo",
-            "/help - mostra questo messaggio",
-        ]
+        ["Comandi disponibili:", *(f"/{item['command']} - {item['description']}" for item in TELEGRAM_COMMANDS)]
     )
+
+
+def sync_telegram_commands(token: str) -> None:
+    """Publish the supported command menu without starting a report or listener."""
+    if not token:
+        raise ValueError("TELEGRAM_BOT_TOKEN is required")
+    telegram_client.set_commands(token, list(TELEGRAM_COMMANDS))
 
 
 def make_log_path() -> Path:
@@ -750,6 +763,14 @@ def run_telegram_listener(args: argparse.Namespace) -> int:
 def main() -> int:
     load_local_env()
     args = parse_args()
+    if args.sync_telegram_commands:
+        try:
+            sync_telegram_commands(args.telegram_token)
+        except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
+            print(f"Telegram command sync failed: {exc}", file=sys.stderr)
+            return 1
+        print("Telegram command menu registered successfully")
+        return 0
     if args.listen:
         return run_telegram_listener(args)
 

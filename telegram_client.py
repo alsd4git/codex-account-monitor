@@ -14,6 +14,11 @@ def post_json(token: str, method: str, payload: Dict[str, Any]) -> Dict[str, Any
     return TelegramBotApi(token).call(method, payload)
 
 
+def set_commands(token: str, commands: list[Dict[str, str]]) -> Dict[str, Any]:
+    """Publish the bot command menu through Telegram's official Bot API."""
+    return post_json(token, "setMyCommands", {"commands": commands})
+
+
 def post_document(token: str, chat_id: str, caption: str, log_path: Path) -> Dict[str, Any]:
     size = log_path.stat().st_size
     if size > MAX_DOCUMENT_BYTES:
