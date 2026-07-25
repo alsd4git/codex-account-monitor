@@ -8,6 +8,7 @@ from typing import Optional
 from codex_status import (
     CodexAccountSnapshot,
     CodexCredits,
+    CodexIndividualLimit,
     CodexRateLimitResetCredit,
     CodexRateLimitResetCredits,
     CodexRateWindow,
@@ -71,10 +72,46 @@ def format_credits(credits: Optional[CodexCredits]) -> str:
     if credits.balance is not None:
         return f"Crediti: {credits.balance:g} residui"
     if credits.has_credits:
-        return "Crediti: disponibili, saldo non esposto da Codex"
+        return "Crediti: disponibili"
     if credits.has_credits is False:
         return "Crediti: non disponibili"
     return "Crediti: stato sconosciuto"
+
+
+def format_individual_limit(limit: Optional[CodexIndividualLimit]) -> str:
+    if limit is None:
+        return "Allowance: unavailable"
+    remaining = "n/a" if limit.remaining is None else f"{limit.remaining:g}"
+    total = "n/a" if limit.limit is None else f"{limit.limit:g}"
+    used = "n/a" if limit.used is None else f"{limit.used:g}"
+    reset = format_timestamp(limit.reset_at)
+    reset_in = ""
+    if limit.reset_at is not None:
+        reset_dt = datetime.fromtimestamp(limit.reset_at).astimezone()
+        reset_in = f" ({format_duration((reset_dt - datetime.now().astimezone()).total_seconds())})"
+    return (
+        f"Crediti individuali: {remaining} residui su {total} assegnati, "
+        f"usati {used}, reset {reset}{reset_in}"
+    )
+
+
+def format_credits_with_allowance_minimal(
+    credits: Optional[CodexCredits], limit: Optional[CodexIndividualLimit]
+) -> str:
+    if limit is None:
+        return f"💳 {format_credits(credits)}"
+    remaining = "n/a" if limit.remaining is None else f"{limit.remaining:g}"
+    total = "n/a" if limit.limit is None else f"{limit.limit:g}"
+    return f"💳 Crediti individuali: {remaining} residui · {total} assegnati"
+
+
+def format_individual_limit_reset_minimal(limit: CodexIndividualLimit) -> str:
+    reset = format_timestamp(limit.reset_at)
+    reset_in = ""
+    if limit.reset_at is not None:
+        reset_dt = datetime.fromtimestamp(limit.reset_at).astimezone()
+        reset_in = f" ({format_duration((reset_dt - datetime.now().astimezone()).total_seconds())})"
+    return f"   ↻ Reset crediti individuali: {reset}{reset_in}"
 
 
 def format_reset_credit_detail(credit: CodexRateLimitResetCredit) -> str:
@@ -140,11 +177,11 @@ def format_alert_minimal(alert: str) -> str:
     if alert.startswith("Auth "):
         return "⚠️ Auth scaduta o non valida. Esegui `codex login` sull'host."
     if alert.startswith("5h usage is high:"):
-        return "⚠️ Uso 5h alto: " + alert.split(": ", 1)[1]
+        return "⚠️ Uso 5h alto:\n   • " + alert.split(": ", 1)[1]
     if alert.startswith("Weekly usage is high:"):
-        return "⚠️ Uso settimanale alto: " + alert.split(": ", 1)[1]
+        return "⚠️ Uso settimanale alto:\n   • " + alert.split(": ", 1)[1]
     if alert.startswith("Reset credit expires soon:"):
-        return "⚠️ Reset manuale in scadenza: " + alert.split(": ", 1)[1]
+        return "⚠️ Reset manuale in scadenza:\n   • " + alert.split(": ", 1)[1]
     return f"⚠️ {alert}"
 
 
@@ -168,8 +205,8 @@ def format_reset_credits_minimal(reset_credits: CodexRateLimitResetCredits) -> s
     if count is None:
         count = sum(1 for credit in reset_credits.credits if credit.status == "available")
     suffix = "disponibile" if count == 1 else "disponibili"
-    lines = [f"🔁 Reset manuali: {count} {suffix}"]
-    for credit in reset_credits.credits:
+    lines = [f"🔁 Reset manuali · {count} {suffix}"]
+    for index, credit in enumerate(reset_credits.credits, start=1):
         status = credit.status or "unknown"
         granted = format_timestamp(credit.granted_at)
         expires = format_timestamp(credit.expires_at)
@@ -177,7 +214,8 @@ def format_reset_credits_minimal(reset_credits: CodexRateLimitResetCredits) -> s
         if credit.expires_at is not None:
             expires_dt = datetime.fromtimestamp(credit.expires_at).astimezone()
             expires_in = f" ({format_duration((expires_dt - datetime.now().astimezone()).total_seconds())})"
-        lines.append(f"   • {status}: grant {granted} · scade {expires}{expires_in}")
+        lines.append(f"   {index}. {status} · grant {granted}")
+        lines.append(f"      ↳ scade {expires}{expires_in}")
     return "\n".join(lines)
 
 
@@ -200,8 +238,10 @@ def build_full_summary(run, snapshot: CodexAccountSnapshot, alerts: list[str]) -
         lines.append("Alerts:")
         lines.extend(f"- {alert}" for alert in alerts)
 
-    if snapshot.credits:
+    if snapshot.credits and not snapshot.individual_limit:
         lines.append(format_credits(snapshot.credits))
+    if snapshot.individual_limit:
+        lines.append(format_individual_limit(snapshot.individual_limit))
     if snapshot.reset_credits:
         lines.append(format_reset_credits(snapshot.reset_credits))
     elif snapshot.reset_credits_error:
@@ -228,20 +268,36 @@ def build_minimal_summary(run, snapshot: CodexAccountSnapshot, alerts: list[str]
     title = "Codex status" if run.command == "status-only" else "Codex ping"
     lines = [
         f"✨ {title}: ok" if run.returncode == 0 else f"❌ {title}: failed (exit {run.returncode})",
-        f"🔐 Login: {snapshot.auth_status_label}",
     ]
+
+    auth_label = snapshot.auth_status_label
+    if snapshot.email and auth_label.endswith(snapshot.email):
+        auth_label = auth_label[: -len(snapshot.email)].rstrip()
+        lines.extend([f"🔐 Login: {auth_label}", f"   • {snapshot.email}"])
+    else:
+        lines.append(f"🔐 Login: {auth_label}")
 
     if alerts:
         lines.append("")
         lines.extend(format_alert_minimal(alert) for alert in alerts)
-    if snapshot.credits:
-        lines.append(f"💳 {format_credits(snapshot.credits).removeprefix('Crediti: ')}")
+    if snapshot.credits or snapshot.individual_limit:
+        lines.append("")
+        lines.append(
+            format_credits_with_allowance_minimal(
+                snapshot.credits, snapshot.individual_limit
+            )
+        )
+    if snapshot.individual_limit:
+        lines.append(format_individual_limit_reset_minimal(snapshot.individual_limit))
     if snapshot.reset_credits:
+        lines.append("")
         lines.append(format_reset_credits_minimal(snapshot.reset_credits))
     elif snapshot.reset_credits_error:
+        lines.append("")
         lines.append(f"🔁 Reset manuali: unavailable ({snapshot.reset_credits_error})")
 
     if snapshot.rate_error:
+        lines.append("")
         lines.append(f"📈 Limiti: unavailable ({snapshot.rate_error})")
     else:
         if snapshot.primary:

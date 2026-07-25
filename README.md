@@ -257,6 +257,9 @@ Il recap usa `codex app-server` e in particolare:
 
 Questo evita di parsare output testuale fragile del TUI e segnala anche i casi in cui il login sembra scaduto o non valido.
 Quando disponibile, lo stesso payload include anche `credits`; alcuni piani espongono solo lo stato dei crediti e non un saldo numerico.
+Quando presente, `individualLimit` espone l'allowance numerica: totale, utilizzato,
+residuo calcolato e prossimo reset. Il report mostra questi valori separatamente
+dai reset manuali e dalle finestre 5h/settimanale.
 
 I reset manuali settimanali non sono esposti dal protocollo `codex app-server` della versione testata. Lo script li legge quindi in modo best-effort dall'endpoint ChatGPT usato dalla desktop app:
 
