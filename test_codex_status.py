@@ -72,6 +72,32 @@ class CodexStatusTest(unittest.TestCase):
         self.assertEqual(snapshot.primary.used_percent, 25.5)
         self.assertEqual(snapshot.compatibility_warnings, ())
 
+    def test_snapshot_parses_individual_allowance(self) -> None:
+        snapshot = codex_status.build_account_snapshot(
+            {
+                "responses": {
+                    2: {"result": {"account": {"type": "chatgpt"}}},
+                    3: {
+                        "result": {
+                            "rateLimits": {
+                                "credits": {"hasCredits": True, "balance": None},
+                                "individualLimit": {
+                                    "limit": "1000",
+                                    "used": "1023.7056776285172",
+                                    "remainingPercent": 0,
+                                    "resetsAt": 1785542401,
+                                },
+                            }
+                        }
+                    },
+                }
+            }
+        )
+
+        self.assertEqual(snapshot.individual_limit.limit, 1000)
+        self.assertEqual(snapshot.individual_limit.remaining, 0)
+        self.assertEqual(snapshot.individual_limit.reset_at, 1785542401)
+
     def test_snapshot_accepts_envelopes_snake_case_and_flat_rates(self) -> None:
         snapshot = codex_status.build_account_snapshot(
             {

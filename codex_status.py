@@ -46,6 +46,22 @@ class CodexCredits:
 
 
 @dataclass(frozen=True)
+class CodexIndividualLimit:
+    limit: Optional[float]
+    used: Optional[float]
+    remaining_percent: Optional[float]
+    reset_at: Optional[int]
+
+    @property
+    def remaining(self) -> Optional[float]:
+        if self.limit is not None and self.used is not None:
+            return max(0.0, self.limit - self.used)
+        if self.limit is not None and self.remaining_percent is not None:
+            return max(0.0, self.limit * self.remaining_percent / 100.0)
+        return None
+
+
+@dataclass(frozen=True)
 class CodexRateLimitResetCredit:
     status: Optional[str]
     granted_at: Optional[int]
@@ -71,6 +87,7 @@ class CodexAccountSnapshot:
     primary: Optional[CodexRateWindow] = None
     secondary: Optional[CodexRateWindow] = None
     credits: Optional[CodexCredits] = None
+    individual_limit: Optional[CodexIndividualLimit] = None
     reset_credits: Optional[CodexRateLimitResetCredits] = None
     reset_credits_error: Optional[str] = None
     raw_account: Optional[Dict[str, Any]] = None
@@ -437,6 +454,35 @@ def parse_credits(payload: Optional[Dict[str, Any]]) -> Optional[CodexCredits]:
     )
 
 
+def parse_individual_limit(payload: Optional[Dict[str, Any]]) -> Optional[CodexIndividualLimit]:
+    if not isinstance(payload, dict):
+        return None
+
+    def parse_float(value: Any) -> Optional[float]:
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    raw_reset_at = payload.get("resetsAt", payload.get("resets_at"))
+    reset_at = None
+    if raw_reset_at is not None:
+        try:
+            reset_at = int(raw_reset_at)
+        except (TypeError, ValueError):
+            reset_at = None
+    return CodexIndividualLimit(
+        limit=parse_float(payload.get("limit")),
+        used=parse_float(payload.get("used")),
+        remaining_percent=parse_float(
+            payload.get("remainingPercent", payload.get("remaining_percent"))
+        ),
+        reset_at=reset_at,
+    )
+
+
 def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
     responses = rpc_payload.get("responses", {})
     stdout = rpc_payload.get("stdout", "")
@@ -473,6 +519,7 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
     primary = None
     secondary = None
     credits = None
+    individual_limit = None
     rate_limits = None
     if isinstance(rate_result, dict):
         rate_limits = rate_result.get("rateLimits")
@@ -498,7 +545,7 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
                             "rate limits exposed multiple unknown limit ids; quota selection skipped"
                         )
         if not isinstance(rate_limits, dict) and any(
-            key in rate_result for key in ("primary", "secondary", "credits")
+            key in rate_result for key in ("primary", "secondary", "credits", "individualLimit")
         ):
             rate_limits = rate_result
             compatibility_warnings.append("rate-limits result used a flat payload")
@@ -506,7 +553,10 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
             primary = parse_rate_window("5h", rate_limits.get("primary"))
             secondary = parse_rate_window("weekly", rate_limits.get("secondary"))
             credits = parse_credits(rate_limits.get("credits"))
-            if rate_limits and not (primary or secondary or credits):
+            individual_limit = parse_individual_limit(
+                rate_limits.get("individualLimit", rate_limits.get("individual_limit"))
+            )
+            if rate_limits and not (primary or secondary or credits or individual_limit):
                 compatibility_warnings.append(
                     f"malformed rate-limits payload for protocol {CODEX_APP_SERVER_PROTOCOL_VERSION}"
                 )
@@ -533,6 +583,7 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
         primary=primary,
         secondary=secondary,
         credits=credits,
+        individual_limit=individual_limit,
         raw_account=account if isinstance(account, dict) else None,
         raw_rate_limits=rate_limits if isinstance(rate_limits, dict) else None,
         compatibility_warnings=tuple(compatibility_warnings),

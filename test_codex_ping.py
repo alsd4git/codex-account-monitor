@@ -8,11 +8,17 @@ from unittest import mock
 
 import telegram_client
 import codex_ping_report as app
-from codex_status import CodexAccountSnapshot, parse_reset_credits
+from codex_status import (
+    CodexAccountSnapshot,
+    CodexCredits,
+    CodexIndividualLimit,
+    parse_reset_credits,
+)
 from report_format import (
     build_alerts,
     build_full_summary,
     format_alert_minimal,
+    format_credits_with_allowance_minimal,
     format_reset_credits_minimal,
 )
 
@@ -69,9 +75,27 @@ class CodexPingHelpersTest(unittest.TestCase):
 
         formatted = format_reset_credits_minimal(parsed)
 
-        self.assertIn("Reset manuali: 1 disponibile", formatted)
-        self.assertIn("available: grant", formatted)
+        self.assertIn("Reset manuali · 1 disponibile", formatted)
+        self.assertIn("available · grant", formatted)
         self.assertIn("scade", formatted)
+
+    def test_format_credits_with_allowance_minimal(self) -> None:
+        limit = CodexIndividualLimit(
+            limit=1000,
+            used=1023.7056776285172,
+            remaining_percent=0,
+            reset_at=1785542401,
+        )
+
+        formatted = format_credits_with_allowance_minimal(
+            CodexCredits(has_credits=True, unlimited=False, balance=None),
+            limit,
+        )
+
+        self.assertEqual(
+            formatted,
+            "💳 Crediti individuali: 0 residui · 1000 assegnati",
+        )
 
     def test_build_alerts_warns_for_expiring_reset_credit(self) -> None:
         expires_at = (datetime.now().astimezone() + timedelta(days=2)).isoformat()

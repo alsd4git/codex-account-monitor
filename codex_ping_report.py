@@ -428,6 +428,19 @@ def serialize_credits(credits: Any) -> Optional[Dict[str, Any]]:
     }
 
 
+def serialize_individual_limit(limit: Any) -> Optional[Dict[str, Any]]:
+    if limit is None:
+        return None
+    return {
+        "limit": limit.limit,
+        "used": limit.used,
+        "remaining": limit.remaining,
+        "remaining_percent": limit.remaining_percent,
+        "reset_at": limit.reset_at,
+        "reset_at_local": report_formatter.format_timestamp(limit.reset_at),
+    }
+
+
 def serialize_reset_credits(reset_credits: Any) -> Optional[Dict[str, Any]]:
     if reset_credits is None:
         return None
@@ -468,6 +481,7 @@ def build_json_report(result: ReportResult) -> Dict[str, Any]:
             "error": snapshot.auth_error,
         },
         "credits": serialize_credits(snapshot.credits),
+        "individual_limit": serialize_individual_limit(snapshot.individual_limit),
         "reset_credits": serialize_reset_credits(snapshot.reset_credits),
         "reset_credits_error": snapshot.reset_credits_error,
         "rate_limits": {
@@ -568,10 +582,19 @@ def build_credits_summary(args: argparse.Namespace) -> str:
     if snapshot.auth_problem:
         return f"❌ Codex auth non valida: {snapshot.auth_status_label}"
 
-    lines = [
-        f"🔐 Login: {snapshot.auth_status_label}",
-        f"💳 {report_formatter.format_credits(snapshot.credits).removeprefix('Crediti: ')}",
-    ]
+    lines = [f"🔐 Login: {snapshot.auth_status_label}"]
+    if snapshot.credits or snapshot.individual_limit:
+        lines.append(
+            report_formatter.format_credits_with_allowance_minimal(
+                snapshot.credits, snapshot.individual_limit
+            )
+        )
+    if snapshot.individual_limit:
+        lines.append(
+            report_formatter.format_individual_limit_reset_minimal(
+                snapshot.individual_limit
+            )
+        )
     if snapshot.reset_credits:
         lines.append(report_formatter.format_reset_credits_minimal(snapshot.reset_credits))
     elif snapshot.reset_credits_error:
