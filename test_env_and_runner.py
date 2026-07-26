@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import signal
+import stat
 import shlex
 import subprocess
 import tempfile
@@ -47,6 +48,38 @@ class EnvironmentTest(unittest.TestCase):
         for value in ("0", "false", "NO", "off"):
             self.assertFalse(report.parse_env_bool(value, True))
         self.assertTrue(report.parse_env_bool("unknown", True))
+
+    def test_cleanup_expired_logs_preserves_recent_and_non_regular_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_dir = Path(directory)
+            expired = log_dir / "codex_ping-expired.log"
+            recent = log_dir / "codex_ping-recent.log"
+            unrelated = log_dir / "unrelated.log"
+            expired.write_text("expired", encoding="utf-8")
+            recent.write_text("recent", encoding="utf-8")
+            unrelated.write_text("unrelated", encoding="utf-8")
+            old_time = time.time() - 3 * 86400
+            os.utime(expired, (old_time, old_time))
+
+            removed = report.cleanup_expired_logs(log_dir, 2)
+
+            self.assertEqual(removed, 1)
+            self.assertFalse(expired.exists())
+            self.assertTrue(recent.exists())
+            self.assertTrue(unrelated.exists())
+
+    def test_listener_lock_uses_runtime_directory_and_releases(self) -> None:
+        with tempfile.TemporaryDirectory() as runtime_dir, mock.patch.dict(
+            os.environ, {"XDG_RUNTIME_DIR": runtime_dir}, clear=False
+        ):
+            descriptor, path = report.acquire_listener_lock()
+            self.assertEqual(path.parent, Path(runtime_dir))
+            self.assertTrue(stat.S_ISREG(path.stat().st_mode))
+            with self.assertRaises(report.ListenerAlreadyRunningError):
+                report.acquire_listener_lock()
+            report.release_listener_lock(descriptor)
+            descriptor, _ = report.acquire_listener_lock()
+            report.release_listener_lock(descriptor)
 
 
 class CommandRunnerTest(unittest.TestCase):

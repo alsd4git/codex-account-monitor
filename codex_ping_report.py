@@ -17,6 +17,7 @@ Environment variables:
   CODEX_RESET_CREDITS_TIMEOUT  Seconds to allow Codex reset-credit inspection (default: 20).
   CODEX_PING_REPORT_FORMAT  Telegram/report verbosity: "minimal" or "full" (default: "minimal").
   CODEX_PING_KEEP_LOG  Keep temporary logs after delivery when truthy (default: false).
+  CODEX_PING_LOG_RETENTION_DAYS  Retained temporary log lifetime in days; 0 disables cleanup (default: 14).
   CODEX_PRIMARY_WARN_PERCENT  Warn when the 5h window reaches this usage percent (default: 90).
   CODEX_WEEKLY_WARN_PERCENT   Warn when the weekly window reaches this usage percent (default: 95).
 """
@@ -24,10 +25,12 @@ Environment variables:
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import signal
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -62,22 +65,40 @@ DEFAULT_REPORT_FORMAT = "minimal"
 DEFAULT_PRIMARY_WARN_PERCENT = 90.0
 DEFAULT_WEEKLY_WARN_PERCENT = 95.0
 DEFAULT_RESET_CREDIT_WARN_DAYS = 7.0
+DEFAULT_LOG_RETENTION_DAYS = 14
 DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
 DEFAULT_TELEGRAM_POLL_TIMEOUT = 30
 CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
 CODEX_PING_BOT_SERVICE = "codex-ping-bot.service"
+CODEX_PING_TIMER = "codex-ping.timer"
+LISTENER_LOCK_BASENAME = "codex-ping-bot"
 TELEGRAM_COMMANDS = (
     {"command": "start", "description": "Avvia il bot e mostra la guida"},
     {"command": "status", "description": "Legge login, crediti e limiti"},
     {"command": "credits", "description": "Legge crediti e reset manuali"},
     {"command": "ping", "description": "Esegue il ping Codex"},
     {"command": "services", "description": "Mostra lo stato dei servizi"},
+    {"command": "healthremote", "description": "Verifica remote-control e Codex locale"},
     {"command": "restartremote", "description": "Riavvia Codex remote-control"},
     {"command": "fullresetcredits", "description": "Mostra tutti i reset manuali"},
     {"command": "fullstatus", "description": "Invia il report completo"},
     {"command": "fullping", "description": "Esegue ping e report completo"},
     {"command": "help", "description": "Mostra la guida ai comandi"},
 )
+
+
+class ListenerAlreadyRunningError(RuntimeError):
+    """Raised when another listener process holds the Telegram update lock."""
+
+
+def non_negative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected a non-negative integer") from exc
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("expected a non-negative integer")
+    return parsed
 
 
 @dataclass(frozen=True)
@@ -137,6 +158,14 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         default=parse_env_bool(os.environ.get("CODEX_PING_KEEP_LOG", ""), False),
         help="Keep the temporary log file on disk after upload.",
+    )
+    parser.add_argument(
+        "--log-retention-days",
+        type=non_negative_int,
+        default=non_negative_int(
+            os.environ.get("CODEX_PING_LOG_RETENTION_DAYS", str(DEFAULT_LOG_RETENTION_DAYS))
+        ),
+        help="Delete retained temporary logs older than this many days; 0 disables cleanup. Default: %(default)s",
     )
     parser.add_argument(
         "--telegram-chat-id",
@@ -555,9 +584,32 @@ def build_services_summary() -> str:
         [
             "🧰 Servizi",
             systemd_user_service_status(CODEX_PING_BOT_SERVICE),
+            systemd_user_service_status(CODEX_PING_TIMER),
             systemd_user_service_status(CODEX_REMOTE_CONTROL_SERVICE),
         ]
     )
+
+
+def build_remote_control_health_summary(args: argparse.Namespace) -> str:
+    lines = ["🩺 Remote-control", systemd_user_service_status(CODEX_REMOTE_CONTROL_SERVICE)]
+    try:
+        codex_bin = resolve_codex_binary(args.shell)
+        snapshot = build_account_snapshot(call_codex_app_server(args.rpc_timeout, codex_bin))
+    except (OSError, RuntimeError) as exc:
+        lines.append(f"❌ Codex app-server locale: {exc}")
+    else:
+        if snapshot.auth_problem:
+            lines.append(f"❌ Codex app-server locale: {snapshot.auth_status_label}")
+        elif snapshot.rate_error:
+            lines.append(f"⚠️ Codex app-server locale: {snapshot.rate_error}")
+        else:
+            plan = f" ({snapshot.plan_type})" if snapshot.plan_type else ""
+            lines.append(f"✅ Codex app-server locale: autenticato{plan}")
+    lines.append(
+        "ℹ️ Il CLI non espone un probe di raggiungibilita' remote-control; "
+        "questo controlla processo e backend locale, senza riavvii automatici."
+    )
+    return "\n".join(lines)
 
 
 def build_full_reset_credits_summary(args: argparse.Namespace) -> str:
@@ -627,6 +679,35 @@ def make_log_path() -> Path:
     return Path(filename)
 
 
+def listener_lock_path() -> Path:
+    runtime_dir_value = os.environ.get("XDG_RUNTIME_DIR", "")
+    runtime_dir = Path(runtime_dir_value) if runtime_dir_value else None
+    if runtime_dir is None or not runtime_dir.is_dir():
+        runtime_dir = Path(tempfile.gettempdir())
+    return runtime_dir / f"{LISTENER_LOCK_BASENAME}-{os.getuid()}.lock"
+
+
+def acquire_listener_lock() -> tuple[int, Path]:
+    path = listener_lock_path()
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        os.close(descriptor)
+        raise ListenerAlreadyRunningError(f"another listener holds {path}") from exc
+    os.ftruncate(descriptor, 0)
+    os.write(descriptor, f"{os.getpid()}\n".encode())
+    return descriptor, path
+
+
+def release_listener_lock(descriptor: int) -> None:
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+    finally:
+        os.close(descriptor)
+
+
 def run_report(args: argparse.Namespace, status_only: bool, report_format: str) -> ReportResult:
     codex_bin = resolve_codex_binary(args.shell)
     log_path = make_log_path()
@@ -652,6 +733,28 @@ def cleanup_log(log_path: Path, keep_log: bool) -> None:
         log_path.unlink(missing_ok=True)
     except OSError:
         pass
+
+
+def cleanup_expired_logs(log_dir: Path, retention_days: int) -> int:
+    if retention_days == 0:
+        return 0
+    cutoff = time.time() - retention_days * 86400
+    removed = 0
+    for candidate in log_dir.glob("codex_ping-*.log"):
+        try:
+            candidate_stat = candidate.stat(follow_symlinks=False)
+            if not stat.S_ISREG(candidate_stat.st_mode) or candidate_stat.st_mtime >= cutoff:
+                continue
+            candidate.unlink()
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def finalize_log(log_path: Path, keep_log: bool, retention_days: int) -> None:
+    cleanup_log(log_path, keep_log)
+    cleanup_expired_logs(log_path.parent, retention_days)
 
 
 def handle_telegram_message(
@@ -682,6 +785,13 @@ def handle_telegram_message(
         return
     if command == "/services":
         telegram_client.post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": build_services_summary()})
+        return
+    if command == "/healthremote":
+        telegram_client.post_json(
+            args.telegram_token,
+            "sendMessage",
+            {"chat_id": chat_id, "text": build_remote_control_health_summary(args)},
+        )
         return
     if command in {"/credits", "/crediti"}:
         telegram_client.post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": build_credits_summary(args)})
@@ -714,12 +824,24 @@ def handle_telegram_message(
     try:
         telegram_client.send_report(args.telegram_token, str(chat_id), result.summary, result.log_path, report_format)
     finally:
-        cleanup_log(result.log_path, args.keep_log)
+        finalize_log(result.log_path, args.keep_log, args.log_retention_days)
     if result.exit_code != 0:
         print(f"Telegram command {command} finished with exit code {result.exit_code}", file=sys.stderr)
 
 
 def run_telegram_listener(args: argparse.Namespace) -> int:
+    try:
+        lock_descriptor, lock_path = acquire_listener_lock()
+    except ListenerAlreadyRunningError as exc:
+        print(f"Telegram listener already running: {exc}", file=sys.stderr)
+        return 0
+    try:
+        return run_telegram_listener_unlocked(args)
+    finally:
+        release_listener_lock(lock_descriptor)
+
+
+def run_telegram_listener_unlocked(args: argparse.Namespace) -> int:
     if not args.telegram_token:
         print("Telegram listener requires TELEGRAM_BOT_TOKEN.", file=sys.stderr)
         return 1
@@ -786,6 +908,7 @@ def run_telegram_listener(args: argparse.Namespace) -> int:
 def main() -> int:
     load_local_env()
     args = parse_args()
+    cleanup_expired_logs(Path(tempfile.gettempdir()), args.log_retention_days)
     if args.sync_telegram_commands:
         try:
             sync_telegram_commands(args.telegram_token)
@@ -824,7 +947,7 @@ def main() -> int:
             file=sys.stderr,
         )
 
-    cleanup_log(result.log_path, args.keep_log)
+    finalize_log(result.log_path, args.keep_log, args.log_retention_days)
 
     return result.exit_code
 

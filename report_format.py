@@ -146,16 +146,20 @@ def build_alerts(
     alerts = []
     if snapshot.auth_problem:
         alerts.append("Auth invalid, expired, or missing. Run `codex login` on the host.")
-    if snapshot.primary and snapshot.primary.used_percent >= primary_warn_percent:
-        alerts.append(
-            f"5h usage is high: {snapshot.primary.used_percent:.1f}% usato "
-            f"(soglia {primary_warn_percent:.1f}%)."
-        )
-    if snapshot.secondary and snapshot.secondary.used_percent >= weekly_warn_percent:
-        alerts.append(
-            f"Weekly usage is high: {snapshot.secondary.used_percent:.1f}% usato "
-            f"(soglia {weekly_warn_percent:.1f}%)."
-        )
+    for window in (snapshot.primary, snapshot.secondary):
+        if window is None:
+            continue
+        if window.label == "weekly":
+            threshold = weekly_warn_percent
+            alert_label = "Weekly"
+        else:
+            threshold = primary_warn_percent
+            alert_label = "5h"
+        if window.used_percent >= threshold:
+            alerts.append(
+                f"{alert_label} usage is high: {window.used_percent:.1f}% usato "
+                f"(soglia {threshold:.1f}%)."
+            )
     if snapshot.reset_credits and reset_credit_warn_days > 0:
         now = datetime.now().astimezone()
         threshold_seconds = reset_credit_warn_days * 86400
