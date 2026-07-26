@@ -72,6 +72,27 @@ class CodexStatusTest(unittest.TestCase):
         self.assertEqual(snapshot.primary.used_percent, 25.5)
         self.assertEqual(snapshot.compatibility_warnings, ())
 
+    def test_snapshot_labels_windows_from_duration(self) -> None:
+        snapshot = codex_status.build_account_snapshot(
+            {
+                "responses": {
+                    2: {"result": {"account": {"type": "chatgpt"}}},
+                    3: {
+                        "result": {
+                            "rateLimits": {
+                                "primary": {
+                                    "usedPercent": 88,
+                                    "windowDurationMins": 10080,
+                                }
+                            }
+                        }
+                    },
+                }
+            }
+        )
+
+        self.assertEqual(snapshot.primary.label, "weekly")
+
     def test_snapshot_parses_individual_allowance(self) -> None:
         snapshot = codex_status.build_account_snapshot(
             {

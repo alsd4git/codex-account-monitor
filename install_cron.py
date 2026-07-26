@@ -45,6 +45,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Print the resulting crontab without installing it.",
     )
+    parser.add_argument(
+        "--remove",
+        action="store_true",
+        help="Remove only the managed codex_ping block.",
+    )
     return parser.parse_args()
 
 
@@ -144,8 +149,17 @@ def install_crontab(contents: str) -> None:
 
 def main() -> int:
     args = parse_args()
-    times = args.times or list(DEFAULT_TIMES)
     crontab = strip_managed_block(current_crontab())
+    if args.remove:
+        next_crontab = f"{crontab}\n" if crontab else ""
+        if args.dry_run:
+            print(next_crontab, end="")
+            return 0
+        install_crontab(next_crontab)
+        print("Removed codex_ping cron block.")
+        return 0
+
+    times = args.times or list(DEFAULT_TIMES)
     block = build_block(times, args.uv_bin, args.log_path, args.env_file)
     next_crontab = f"{crontab}\n\n{block}\n" if crontab else f"{block}\n"
 

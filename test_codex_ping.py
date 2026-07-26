@@ -12,6 +12,7 @@ from codex_status import (
     CodexAccountSnapshot,
     CodexCredits,
     CodexIndividualLimit,
+    CodexRateWindow,
     parse_reset_credits,
 )
 from report_format import (
@@ -122,6 +123,19 @@ class CodexPingHelpersTest(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertIn("Reset credit expires soon:", alerts[0])
         self.assertIn("Reset manuale in scadenza:", format_alert_minimal(alerts[0]))
+
+    def test_build_alerts_uses_weekly_threshold_for_weekly_primary(self) -> None:
+        snapshot = CodexAccountSnapshot(
+            logged_in=True,
+            requires_openai_auth=False,
+            primary=CodexRateWindow(
+                label="weekly", used_percent=92, reset_at=None, window_duration_mins=10080
+            ),
+        )
+
+        alerts = build_alerts(snapshot, 90, 95, 0)
+
+        self.assertEqual(alerts, [])
 
     def test_parse_allowed_user_ids(self) -> None:
         self.assertEqual(telegram_client.parse_allowed_user_ids("[1, 2]"), {1, 2})

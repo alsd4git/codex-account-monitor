@@ -24,6 +24,10 @@ DEFAULT_CODEX_BIN = "codex"
 CODEX_RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
 CODEX_APP_SERVER_PROTOCOL_VERSION = "2026-06"
 CODEX_RESET_CREDITS_ALLOWED_HOSTS = {"chatgpt.com"}
+WINDOW_LABELS_BY_DURATION_MINS = {
+    300: "5h",
+    10080: "weekly",
+}
 
 
 @dataclass(frozen=True)
@@ -430,7 +434,7 @@ def parse_rate_window(label: str, payload: Optional[Dict[str, Any]]) -> Optional
         except (TypeError, ValueError):
             window_duration_mins = None
     return CodexRateWindow(
-        label=label,
+        label=WINDOW_LABELS_BY_DURATION_MINS.get(window_duration_mins, label),
         used_percent=used_percent,
         reset_at=reset_at,
         window_duration_mins=window_duration_mins,

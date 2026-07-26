@@ -37,6 +37,7 @@ TELEGRAM_ALLOWED_USER_IDS='[123456789]'
 TELEGRAM_ALLOWED_CHAT_IDS='[-1001234567890]'
 CODEX_PING_REPORT_FORMAT='minimal'
 CODEX_PING_KEEP_LOG='0'
+CODEX_PING_LOG_RETENTION_DAYS='14'
 CODEX_RESET_CREDITS_TIMEOUT='20'
 CODEX_PRIMARY_WARN_PERCENT='90'
 CODEX_WEEKLY_WARN_PERCENT='95'
@@ -91,10 +92,43 @@ Nota operativa:
 - `--status-only` non lancia `codex exec`, quindi non apre la finestra delle 5h.
 - Senza `--status-only`, il ping reale apre/aggiorna la finestra delle 5h.
 - `--dry-run` evita solo l'invio Telegram; il ping reale viene comunque eseguito se non passi `--status-only`.
-- `CODEX_PING_KEEP_LOG=1` conserva il log temporaneo indicato nel recap; utile quando vuoi verificare stdout/stderr completi del cron.
+- `CODEX_PING_KEEP_LOG=1` conserva il log temporaneo indicato nel recap; utile quando vuoi verificare stdout/stderr completi.
+- `CODEX_PING_LOG_RETENTION_DAYS=14` elimina i log temporanei retained piu' vecchi; `0` disabilita la retention.
 - `CODEX_RESET_CREDIT_WARN_DAYS` controlla l'alert quando un reset manuale disponibile e' vicino alla scadenza; usa `0` per disabilitarlo.
 
-## Cron
+## Ping programmati
+
+Il timer systemd e' la soluzione canonica: conserva i log in `journalctl`, puo'
+recuperare un'esecuzione persa al boot e sostituisce automaticamente il blocco cron
+gestito dal progetto senza toccare altre entry dell'utente.
+
+Anteprima:
+
+```bash
+uv run install_systemd_ping_timer.py --dry-run
+```
+
+Installa, abilita e avvia i ping alle 08:00 e alle 18:00:
+
+```bash
+uv run install_systemd_ping_timer.py
+```
+
+Per un env file fuori dal clone:
+
+```bash
+uv run install_systemd_ping_timer.py --env-file "/path/con spazi/codex.env"
+```
+
+Comandi operativi:
+
+```bash
+systemctl --user list-timers codex-ping.timer
+systemctl --user start codex-ping.service
+journalctl --user -u codex-ping.service -f
+```
+
+## Cron legacy
 
 Installa o aggiorna il blocco cron gestito:
 
@@ -130,6 +164,12 @@ Se vuoi passare un env file diverso dal default:
 
 Il report minimale è già formattato a blocchi con una sintesi leggibile in chat.
 
+Per rimuovere solo il blocco cron gestito dal progetto:
+
+```bash
+uv run install_cron.py --remove
+```
+
 Per il report completo invece:
 
 ```bash
@@ -150,6 +190,7 @@ Comandi supportati:
 - `/credits` legge solo crediti e reset manuali.
 - `/ping` esegue il ping reale e apre/aggiorna la finestra 5h.
 - `/services` mostra lo stato dei servizi systemd utente.
+- `/healthremote` verifica processo remote-control e app-server locale, senza restart automatici.
 - `/restartremote` riavvia `codex-remote-control.service` se la macchina sparisce dall'app ChatGPT.
 - `/fullresetcredits` mostra grant e scadenza di tutti i reset manuali.
 - `/fullstatus` e `/fullping` inviano il report completo.
@@ -163,7 +204,7 @@ uv run --locked codex_ping_report.py --sync-telegram-commands
 
 Il comando usa `TELEGRAM_BOT_TOKEN`, non avvia né il report né il listener ed è idempotente. In alternativa, puoi impostare manualmente gli stessi comandi in BotFather con `/mybots` → *Edit Bot* → *Edit Commands*.
 
-Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi cron e run manuali possono continuare a spedire messaggi. Evita pero' di avviare due listener o un webhook sullo stesso bot, perche' si contenderebbero gli update.
+Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi timer e run manuali possono continuare a spedire messaggi. Un lock locale impedisce due listener sullo stesso host; evita comunque di avviare un webhook o un listener su un secondo host con lo stesso bot.
 Gli alias operativi non pubblicizzati sono `/limits` per `/status`, `/remote` e `/restartcodex` per `/restartremote`, e `/resetcredits` per `/fullresetcredits`.
 
 Per una prova veloce:
@@ -230,6 +271,7 @@ uv run install_codex_remote_control_systemd_user.py
 ```
 
 La unit usa `Restart=on-failure`: se il processo crasha viene riavviato, ma non fa restart periodici. Se la macchina sparisce dall'app ChatGPT mentre il processo risulta ancora vivo, riavvia manualmente il servizio.
+`/healthremote` distingue il processo systemd da una verifica locale dell'app-server; il CLI Codex non espone al momento un probe di raggiungibilita' del canale remote-control, quindi il bot non esegue restart automatici alla cieca.
 
 Comandi utili:
 
@@ -284,7 +326,7 @@ Struttura principale:
 Check rapidi:
 
 ```bash
-python3 -m py_compile codex_ping_report.py codex_status.py telegram_client.py report_format.py test_codex_ping.py install_cron.py install_systemd_user.py install_codex_remote_control_systemd_user.py
+python3 -m py_compile codex_ping_report.py codex_status.py telegram_client.py report_format.py test_codex_ping.py install_cron.py install_systemd_ping_timer.py install_systemd_user.py install_codex_remote_control_systemd_user.py
 python3 -m unittest -v
 uv run codex_ping_report.py --status-only --dry-run
 ```
