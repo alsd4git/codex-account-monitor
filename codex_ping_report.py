@@ -72,12 +72,15 @@ CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
 CODEX_PING_BOT_SERVICE = "codex-ping-bot.service"
 CODEX_PING_TIMER = "codex-ping.timer"
 LISTENER_LOCK_BASENAME = "codex-ping-bot"
+PING_LOCK_BASENAME = "codex-ping-execution"
+FAILURE_STATE_FILENAME = "scheduled-failures.json"
 TELEGRAM_COMMANDS = (
     {"command": "start", "description": "Avvia il bot e mostra la guida"},
     {"command": "status", "description": "Legge login, crediti e limiti"},
     {"command": "credits", "description": "Legge crediti e reset manuali"},
     {"command": "ping", "description": "Esegue il ping Codex"},
     {"command": "services", "description": "Mostra lo stato dei servizi"},
+    {"command": "diagnostics", "description": "Diagnostica timer, bot e servizi"},
     {"command": "healthremote", "description": "Verifica remote-control e Codex locale"},
     {"command": "restartremote", "description": "Riavvia Codex remote-control"},
     {"command": "fullresetcredits", "description": "Mostra tutti i reset manuali"},
@@ -89,6 +92,10 @@ TELEGRAM_COMMANDS = (
 
 class ListenerAlreadyRunningError(RuntimeError):
     """Raised when another listener process holds the Telegram update lock."""
+
+
+class PingAlreadyRunningError(RuntimeError):
+    """Raised when another process is currently executing the Codex ping."""
 
 
 def non_negative_int(value: str) -> int:
@@ -217,6 +224,11 @@ def parse_args() -> argparse.Namespace:
         "--status-only",
         action="store_true",
         help="Read auth, credits, and limits without running the Codex ping command.",
+    )
+    parser.add_argument(
+        "--scheduled",
+        action="store_true",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--report-format",
@@ -579,6 +591,36 @@ def systemd_user_service_status(service_name: str) -> str:
     return f"{icon} {service_name}: {active_label}, {enabled_label}"
 
 
+def systemd_user_property(unit_name: str, property_name: str) -> str:
+    result = subprocess.run(
+        ["systemctl", "--user", "show", unit_name, f"--property={property_name}", "--value"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=10,
+    )
+    if result.returncode != 0:
+        return "unavailable"
+    return result.stdout.strip() or "n/a"
+
+
+def user_lingering_status() -> str:
+    result = subprocess.run(
+        ["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=10,
+    )
+    if result.returncode != 0:
+        return "unavailable"
+    return result.stdout.strip().lower() or "n/a"
+
+
 def build_services_summary() -> str:
     return "\n".join(
         [
@@ -586,6 +628,77 @@ def build_services_summary() -> str:
             systemd_user_service_status(CODEX_PING_BOT_SERVICE),
             systemd_user_service_status(CODEX_PING_TIMER),
             systemd_user_service_status(CODEX_REMOTE_CONTROL_SERVICE),
+        ]
+    )
+
+
+def failure_state_path() -> Path:
+    state_dir = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
+    return state_dir / APP_NAME / FAILURE_STATE_FILENAME
+
+
+def read_scheduled_failure_state() -> dict[str, Any]:
+    path = failure_state_path()
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"consecutive_failures": 0, "notified": False}
+    if not isinstance(parsed, dict):
+        return {"consecutive_failures": 0, "notified": False}
+    failures = parsed.get("consecutive_failures", 0)
+    return {
+        "consecutive_failures": failures if isinstance(failures, int) and failures >= 0 else 0,
+        "notified": bool(parsed.get("notified", False)),
+    }
+
+
+def write_scheduled_failure_state(state: dict[str, Any]) -> None:
+    path = failure_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(state), encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    temporary.replace(path)
+
+
+def record_scheduled_result(success: bool) -> tuple[int, bool]:
+    """Persist timer failures and return (streak, should_send_persistent_alert)."""
+    state = read_scheduled_failure_state()
+    if success:
+        write_scheduled_failure_state({"consecutive_failures": 0, "notified": False})
+        return 0, False
+    failures = state["consecutive_failures"] + 1
+    should_alert = failures >= 2 and not state["notified"]
+    write_scheduled_failure_state(
+        {"consecutive_failures": failures, "notified": state["notified"] or should_alert}
+    )
+    return failures, should_alert
+
+
+def send_persistent_failure_alert(args: argparse.Namespace) -> None:
+    telegram_client.send_message(
+        args.telegram_token,
+        args.telegram_chat_id,
+        "⚠️ Codex ping timer: almeno due esecuzioni consecutive sono fallite. "
+        "Controlla journalctl --user -u codex-ping.service.",
+    )
+
+
+def build_diagnostics_summary() -> str:
+    failure_state = read_scheduled_failure_state()
+    linger = user_lingering_status()
+    linger_icon = "✅" if linger == "yes" else "⚠️"
+    return "\n".join(
+        [
+            "🩺 Diagnostica",
+            systemd_user_service_status(CODEX_PING_BOT_SERVICE),
+            systemd_user_service_status(CODEX_PING_TIMER),
+            systemd_user_service_status(CODEX_REMOTE_CONTROL_SERVICE),
+            f"{linger_icon} Linger utente: {linger}",
+            f"🕒 Prossimo ping: {systemd_user_property(CODEX_PING_TIMER, 'NextElapseUSecRealtime')}",
+            f"↻ Ultimo trigger: {systemd_user_property(CODEX_PING_TIMER, 'LastTriggerUSec')}",
+            f"📋 Ultimo ping: {systemd_user_property('codex-ping.service', 'Result')}",
+            f"⚠️ Errori consecutivi timer: {failure_state['consecutive_failures']}",
         ]
     )
 
@@ -679,29 +792,41 @@ def make_log_path() -> Path:
     return Path(filename)
 
 
-def listener_lock_path() -> Path:
+def lock_path(lock_basename: str) -> Path:
     runtime_dir_value = os.environ.get("XDG_RUNTIME_DIR", "")
     runtime_dir = Path(runtime_dir_value) if runtime_dir_value else None
     if runtime_dir is None or not runtime_dir.is_dir():
         runtime_dir = Path(tempfile.gettempdir())
-    return runtime_dir / f"{LISTENER_LOCK_BASENAME}-{os.getuid()}.lock"
+    return runtime_dir / f"{lock_basename}-{os.getuid()}.lock"
 
 
-def acquire_listener_lock() -> tuple[int, Path]:
-    path = listener_lock_path()
+def listener_lock_path() -> Path:
+    return lock_path(LISTENER_LOCK_BASENAME)
+
+
+def acquire_lock(lock_basename: str, error_type: type[RuntimeError]) -> tuple[int, Path]:
+    path = lock_path(lock_basename)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags, 0o600)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as exc:
         os.close(descriptor)
-        raise ListenerAlreadyRunningError(f"another listener holds {path}") from exc
+        raise error_type(f"another process holds {path}") from exc
     os.ftruncate(descriptor, 0)
     os.write(descriptor, f"{os.getpid()}\n".encode())
     return descriptor, path
 
 
-def release_listener_lock(descriptor: int) -> None:
+def acquire_listener_lock() -> tuple[int, Path]:
+    return acquire_lock(LISTENER_LOCK_BASENAME, ListenerAlreadyRunningError)
+
+
+def acquire_ping_lock() -> tuple[int, Path]:
+    return acquire_lock(PING_LOCK_BASENAME, PingAlreadyRunningError)
+
+
+def release_lock(descriptor: int) -> None:
     try:
         fcntl.flock(descriptor, fcntl.LOCK_UN)
     finally:
@@ -710,8 +835,16 @@ def release_listener_lock(descriptor: int) -> None:
 
 def run_report(args: argparse.Namespace, status_only: bool, report_format: str) -> ReportResult:
     codex_bin = resolve_codex_binary(args.shell)
-    log_path = make_log_path()
-    run = status_only_run(log_path) if status_only else run_command(args.command, args.shell, args.command_timeout, log_path)
+    if status_only:
+        log_path = make_log_path()
+        run = status_only_run(log_path)
+    else:
+        lock_descriptor, _ = acquire_ping_lock()
+        try:
+            log_path = make_log_path()
+            run = run_command(args.command, args.shell, args.command_timeout, log_path)
+        finally:
+            release_lock(lock_descriptor)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
     snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
@@ -777,30 +910,29 @@ def handle_telegram_message(
 
     command = text.split(maxsplit=1)[0].split("@", 1)[0].lower()
     if command in {"/start", "/help"}:
-        telegram_client.post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": telegram_help_text()})
+        telegram_client.send_message(args.telegram_token, chat_id, telegram_help_text())
         return
     if command in {"/restartremote", "/remote", "/restartcodex"}:
         summary = restart_codex_remote_control_service()
-        telegram_client.post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": summary})
+        telegram_client.send_message(args.telegram_token, chat_id, summary)
         return
     if command == "/services":
-        telegram_client.post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": build_services_summary()})
+        telegram_client.send_message(args.telegram_token, chat_id, build_services_summary())
+        return
+    if command in {"/diagnostics", "/diagnostica"}:
+        telegram_client.send_message(args.telegram_token, chat_id, build_diagnostics_summary())
         return
     if command == "/healthremote":
-        telegram_client.post_json(
-            args.telegram_token,
-            "sendMessage",
-            {"chat_id": chat_id, "text": build_remote_control_health_summary(args)},
+        telegram_client.send_message(
+            args.telegram_token, chat_id, build_remote_control_health_summary(args)
         )
         return
     if command in {"/credits", "/crediti"}:
-        telegram_client.post_json(args.telegram_token, "sendMessage", {"chat_id": chat_id, "text": build_credits_summary(args)})
+        telegram_client.send_message(args.telegram_token, chat_id, build_credits_summary(args))
         return
     if command in {"/fullresetcredits", "/resetcredits"}:
-        telegram_client.post_json(
-            args.telegram_token,
-            "sendMessage",
-            {"chat_id": chat_id, "text": build_full_reset_credits_summary(args)},
+        telegram_client.send_message(
+            args.telegram_token, chat_id, build_full_reset_credits_summary(args)
         )
         return
 
@@ -812,15 +944,19 @@ def handle_telegram_message(
         "/fullping": (False, "full"),
     }
     if command not in commands:
-        telegram_client.post_json(
-            args.telegram_token,
-            "sendMessage",
-            {"chat_id": chat_id, "text": f"Comando non riconosciuto.\n\n{telegram_help_text()}"},
+        telegram_client.send_message(
+            args.telegram_token, chat_id, f"Comando non riconosciuto.\n\n{telegram_help_text()}"
         )
         return
 
     status_only, report_format = commands[command]
-    result = run_report(args, status_only=status_only, report_format=report_format)
+    try:
+        result = run_report(args, status_only=status_only, report_format=report_format)
+    except PingAlreadyRunningError:
+        telegram_client.send_message(
+            args.telegram_token, chat_id, "ℹ️ Un ping Codex e' gia' in corso; riprova tra poco."
+        )
+        return
     try:
         telegram_client.send_report(args.telegram_token, str(chat_id), result.summary, result.log_path, report_format)
     finally:
@@ -838,7 +974,7 @@ def run_telegram_listener(args: argparse.Namespace) -> int:
     try:
         return run_telegram_listener_unlocked(args)
     finally:
-        release_listener_lock(lock_descriptor)
+            release_lock(lock_descriptor)
 
 
 def run_telegram_listener_unlocked(args: argparse.Namespace) -> int:
@@ -921,7 +1057,22 @@ def main() -> int:
         return run_telegram_listener(args)
 
     telegram_enabled = bool(args.telegram_token and args.telegram_chat_id)
-    result = run_report(args, status_only=args.status_only, report_format=args.report_format)
+    try:
+        result = run_report(args, status_only=args.status_only, report_format=args.report_format)
+    except PingAlreadyRunningError as exc:
+        print(f"Codex ping skipped: {exc}", file=sys.stderr)
+        return 0
+    except (OSError, RuntimeError, json.JSONDecodeError) as exc:
+        persistent_alert = False
+        if args.scheduled:
+            _, persistent_alert = record_scheduled_result(False)
+        print(f"Codex report failed: {exc}", file=sys.stderr)
+        if persistent_alert and args.telegram_token and args.telegram_chat_id:
+            try:
+                send_persistent_failure_alert(args)
+            except (OSError, error.URLError, RuntimeError, json.JSONDecodeError) as alert_error:
+                print(f"Persistent failure alert could not be delivered: {alert_error}", file=sys.stderr)
+        return 1
 
     if args.json:
         print(json.dumps(build_json_report(result), ensure_ascii=False, indent=2))
@@ -929,6 +1080,7 @@ def main() -> int:
         print(result.summary)
         print(f"Log: {result.log_path}")
 
+    delivery_failed = False
     if not args.dry_run and telegram_enabled:
         try:
             telegram_client.send_report(
@@ -940,7 +1092,7 @@ def main() -> int:
             )
         except (OSError, error.URLError, RuntimeError, json.JSONDecodeError) as exc:
             print(f"Telegram delivery failed: {exc}", file=sys.stderr)
-            return 1
+            delivery_failed = True
     elif not args.dry_run:
         print(
             "Telegram delivery skipped; set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to enable it.",
@@ -949,7 +1101,17 @@ def main() -> int:
 
     finalize_log(result.log_path, args.keep_log, args.log_retention_days)
 
-    return result.exit_code
+    success = result.exit_code == 0 and not delivery_failed
+    persistent_alert = False
+    if args.scheduled:
+        _, persistent_alert = record_scheduled_result(success)
+    if persistent_alert and telegram_enabled:
+        try:
+            send_persistent_failure_alert(args)
+        except (OSError, error.URLError, RuntimeError, json.JSONDecodeError) as exc:
+            print(f"Persistent failure alert could not be delivered: {exc}", file=sys.stderr)
+
+    return 1 if delivery_failed else result.exit_code
 
 
 if __name__ == "__main__":

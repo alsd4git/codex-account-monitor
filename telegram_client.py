@@ -2,12 +2,38 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
+from urllib import error
 
 from telegram_bot_core import TelegramBotApi, parse_telegram_ids
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+DELIVERY_ATTEMPTS = 3
+DELIVERY_RETRY_DELAYS = (1, 2)
+
+
+def is_transient_delivery_error(exc: Exception) -> bool:
+    """Return whether a Telegram request can safely be retried best-effort."""
+    if isinstance(exc, error.HTTPError):
+        return exc.code == 429 or exc.code >= 500
+    if isinstance(exc, (TimeoutError, error.URLError, OSError)):
+        return True
+    # Telegram API errors arrive as JSON with HTTP 200. They generally reflect
+    # malformed requests or authorization failures, not transient transport issues.
+    return False
+
+
+def retry_delivery(operation: Any) -> Any:
+    """Retry only transient Telegram delivery failures with bounded backoff."""
+    for attempt in range(DELIVERY_ATTEMPTS):
+        try:
+            return operation()
+        except Exception as exc:
+            if not is_transient_delivery_error(exc) or attempt == DELIVERY_ATTEMPTS - 1:
+                raise
+            time.sleep(DELIVERY_RETRY_DELAYS[attempt])
 
 
 def post_json(token: str, method: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -17,6 +43,12 @@ def post_json(token: str, method: str, payload: Dict[str, Any]) -> Dict[str, Any
 def set_commands(token: str, commands: list[Dict[str, str]]) -> Dict[str, Any]:
     """Publish the bot command menu through Telegram's official Bot API."""
     return post_json(token, "setMyCommands", {"commands": commands})
+
+
+def send_message(token: str, chat_id: str | int, text: str) -> Dict[str, Any]:
+    return retry_delivery(
+        lambda: post_json(token, "sendMessage", {"chat_id": chat_id, "text": text})
+    )
 
 
 def post_document(token: str, chat_id: str, caption: str, log_path: Path) -> Dict[str, Any]:
@@ -31,13 +63,13 @@ def post_document(token: str, chat_id: str, caption: str, log_path: Path) -> Dic
 def send_report(token: str, chat_id: str, summary: str, log_path: Path, report_format: str) -> None:
     errors = []
     try:
-        post_json(token, "sendMessage", {"chat_id": chat_id, "text": summary})
+        send_message(token, chat_id, summary)
     except Exception as exc:  # pragma: no cover - best-effort delivery path
         errors.append(f"sendMessage failed: {exc}")
 
     if report_format == "full":
         try:
-            post_document(token, chat_id, "Log completo in allegato.", log_path)
+            retry_delivery(lambda: post_document(token, chat_id, "Log completo in allegato.", log_path))
         except Exception as exc:  # pragma: no cover - best-effort delivery path
             errors.append(f"sendDocument failed: {exc}")
 

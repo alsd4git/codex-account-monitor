@@ -77,9 +77,29 @@ class EnvironmentTest(unittest.TestCase):
             self.assertTrue(stat.S_ISREG(path.stat().st_mode))
             with self.assertRaises(report.ListenerAlreadyRunningError):
                 report.acquire_listener_lock()
-            report.release_listener_lock(descriptor)
+            report.release_lock(descriptor)
             descriptor, _ = report.acquire_listener_lock()
-            report.release_listener_lock(descriptor)
+            report.release_lock(descriptor)
+
+    def test_ping_lock_uses_a_distinct_lock_file(self) -> None:
+        with tempfile.TemporaryDirectory() as runtime_dir, mock.patch.dict(
+            os.environ, {"XDG_RUNTIME_DIR": runtime_dir}, clear=False
+        ):
+            descriptor, path = report.acquire_ping_lock()
+            self.assertIn("codex-ping-execution", path.name)
+            with self.assertRaises(report.PingAlreadyRunningError):
+                report.acquire_ping_lock()
+            report.release_lock(descriptor)
+
+    def test_scheduled_failure_state_alerts_once_per_streak(self) -> None:
+        with tempfile.TemporaryDirectory() as state_dir, mock.patch.dict(
+            os.environ, {"XDG_STATE_HOME": state_dir}, clear=False
+        ):
+            self.assertEqual(report.record_scheduled_result(False), (1, False))
+            self.assertEqual(report.record_scheduled_result(False), (2, True))
+            self.assertEqual(report.record_scheduled_result(False), (3, False))
+            self.assertEqual(report.record_scheduled_result(True), (0, False))
+            self.assertEqual(report.read_scheduled_failure_state()["consecutive_failures"], 0)
 
 
 class CommandRunnerTest(unittest.TestCase):
