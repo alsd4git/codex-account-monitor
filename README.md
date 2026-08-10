@@ -100,7 +100,9 @@ Nota operativa:
 
 Il timer systemd e' la soluzione canonica: conserva i log in `journalctl`, puo'
 recuperare un'esecuzione persa al boot e sostituisce automaticamente il blocco cron
-gestito dal progetto senza toccare altre entry dell'utente.
+gestito dal progetto senza toccare altre entry dell'utente. Tiene inoltre traccia
+dei fallimenti del timer e invia un alert aggiuntivo solo al secondo errore
+consecutivo, evitando notifiche duplicate nella stessa sequenza.
 
 Anteprima:
 
@@ -190,6 +192,7 @@ Comandi supportati:
 - `/credits` legge solo crediti e reset manuali.
 - `/ping` esegue il ping reale e apre/aggiorna la finestra 5h.
 - `/services` mostra lo stato dei servizi systemd utente.
+- `/diagnostics` mostra servizi, lingering, prossima/ultima esecuzione e streak errori timer.
 - `/healthremote` verifica processo remote-control e app-server locale, senza restart automatici.
 - `/restartremote` riavvia `codex-remote-control.service` se la macchina sparisce dall'app ChatGPT.
 - `/fullresetcredits` mostra grant e scadenza di tutti i reset manuali.
@@ -204,7 +207,8 @@ uv run --locked codex_ping_report.py --sync-telegram-commands
 
 Il comando usa `TELEGRAM_BOT_TOKEN`, non avvia né il report né il listener ed è idempotente. In alternativa, puoi impostare manualmente gli stessi comandi in BotFather con `/mybots` → *Edit Bot* → *Edit Commands*.
 
-Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi timer e run manuali possono continuare a spedire messaggi. Un lock locale impedisce due listener sullo stesso host; evita comunque di avviare un webhook o un listener su un secondo host con lo stesso bot.
+Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi timer e run manuali possono continuare a spedire messaggi. Un lock locale impedisce due listener sullo stesso host; un secondo lock evita `codex exec` concorrenti tra timer, `/ping` e invocazioni manuali. Evita comunque di avviare un webhook o un listener su un secondo host con lo stesso bot.
+Gli invii Telegram usano fino a tre tentativi con backoff breve esclusivamente per errori transitori di rete, rate limit e server 5xx; richieste non valide e problemi di autorizzazione non vengono ritentati.
 Gli alias operativi non pubblicizzati sono `/limits` per `/status`, `/remote` e `/restartcodex` per `/restartremote`, e `/resetcredits` per `/fullresetcredits`.
 
 Per una prova veloce:

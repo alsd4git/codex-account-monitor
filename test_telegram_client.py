@@ -69,6 +69,20 @@ class TelegramClientTest(unittest.TestCase):
                     "token", "1", "summary", Path("log"), "full"
                 )
 
+    def test_send_message_retries_a_transient_transport_error(self) -> None:
+        with (
+            mock.patch.object(
+                telegram_client,
+                "post_json",
+                side_effect=[OSError("offline"), {"ok": True}],
+            ) as post_json,
+            mock.patch.object(telegram_client.time, "sleep") as sleep,
+        ):
+            telegram_client.send_message("token", "1", "summary")
+
+        self.assertEqual(post_json.call_count, 2)
+        sleep.assert_called_once_with(1)
+
     def test_post_document_rejects_an_oversized_log_before_reading_it(self) -> None:
         log = Path("oversized.log")
         with mock.patch.object(

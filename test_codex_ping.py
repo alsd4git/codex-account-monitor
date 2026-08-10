@@ -37,6 +37,19 @@ class CodexPingHelpersTest(unittest.TestCase):
 
         set_commands.assert_called_once_with("TOKEN", list(app.TELEGRAM_COMMANDS))
 
+    def test_diagnostics_reports_unit_schedule_and_failure_streak(self) -> None:
+        with (
+            mock.patch.object(app, "systemd_user_service_status", return_value="✅ service"),
+            mock.patch.object(app, "systemd_user_property", side_effect=["tomorrow", "yesterday", "success"]),
+            mock.patch.object(app, "user_lingering_status", return_value="yes"),
+            mock.patch.object(app, "read_scheduled_failure_state", return_value={"consecutive_failures": 2}),
+        ):
+            summary = app.build_diagnostics_summary()
+
+        self.assertIn("Linger utente: yes", summary)
+        self.assertIn("Prossimo ping: tomorrow", summary)
+        self.assertIn("Errori consecutivi timer: 2", summary)
+
     def test_parse_reset_credits_sorts_by_expiry(self) -> None:
         parsed = parse_reset_credits(
             {

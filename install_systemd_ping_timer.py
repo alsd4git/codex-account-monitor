@@ -108,7 +108,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory={systemd_directory(str(project_dir))}
-ExecStart={systemd_quote(uv_bin)} run {systemd_quote(str(script_path))}
+ExecStart={systemd_quote(uv_bin)} run {systemd_quote(str(script_path))} --scheduled
 TimeoutStartSec=2h
 Environment=PYTHONUNBUFFERED=1
 {environment}"""

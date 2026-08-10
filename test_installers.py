@@ -148,6 +148,7 @@ class SystemdInstallerTest(unittest.TestCase):
                 )
 
         self.assertIn('ExecStart="/opt/uv tools/uv" run', service)
+        self.assertIn("codex_ping_report.py\" --scheduled", service)
         self.assertIn('Environment="CODEX_PING_ENV_FILE=/tmp/codex ping.env"', service)
         self.assertIn("OnCalendar=*-*-* 08:00:00", timer)
         self.assertIn("OnCalendar=*-*-* 18:00:00", timer)
