@@ -69,8 +69,9 @@ class EnvironmentTest(unittest.TestCase):
             self.assertTrue(unrelated.exists())
 
     def test_listener_lock_uses_runtime_directory_and_releases(self) -> None:
-        with tempfile.TemporaryDirectory() as runtime_dir, mock.patch.dict(
-            os.environ, {"XDG_RUNTIME_DIR": runtime_dir}, clear=False
+        with (
+            tempfile.TemporaryDirectory() as runtime_dir,
+            mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime_dir}, clear=False),
         ):
             descriptor, path = report.acquire_listener_lock()
             self.assertEqual(path.parent, Path(runtime_dir))
@@ -82,8 +83,9 @@ class EnvironmentTest(unittest.TestCase):
             report.release_lock(descriptor)
 
     def test_ping_lock_uses_a_distinct_lock_file(self) -> None:
-        with tempfile.TemporaryDirectory() as runtime_dir, mock.patch.dict(
-            os.environ, {"XDG_RUNTIME_DIR": runtime_dir}, clear=False
+        with (
+            tempfile.TemporaryDirectory() as runtime_dir,
+            mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime_dir}, clear=False),
         ):
             descriptor, path = report.acquire_ping_lock()
             self.assertIn("codex-ping-execution", path.name)
@@ -92,8 +94,9 @@ class EnvironmentTest(unittest.TestCase):
             report.release_lock(descriptor)
 
     def test_scheduled_failure_state_alerts_once_per_streak(self) -> None:
-        with tempfile.TemporaryDirectory() as state_dir, mock.patch.dict(
-            os.environ, {"XDG_STATE_HOME": state_dir}, clear=False
+        with (
+            tempfile.TemporaryDirectory() as state_dir,
+            mock.patch.dict(os.environ, {"XDG_STATE_HOME": state_dir}, clear=False),
         ):
             self.assertEqual(report.record_scheduled_result(False), (1, False))
             self.assertEqual(report.record_scheduled_result(False), (2, True))

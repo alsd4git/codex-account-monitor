@@ -59,11 +59,7 @@ class CodexStatusTest(unittest.TestCase):
         snapshot = codex_status.build_account_snapshot(
             {
                 "responses": {
-                    2: {
-                        "result": {
-                            "account": {"type": "chatgpt", "email": "a@example.test"}
-                        }
-                    },
+                    2: {"result": {"account": {"type": "chatgpt", "email": "a@example.test"}}},
                     3: {"result": {"rateLimits": {"primary": {"usedPercent": "25.5"}}}},
                 }
             }
@@ -146,9 +142,7 @@ class CodexStatusTest(unittest.TestCase):
                     2: {"result": {"account": {"type": "chatgpt"}}},
                     3: {
                         "result": {
-                            "rateLimitsByLimitId": {
-                                "renamed": {"secondary": {"usedPercent": 40}}
-                            }
+                            "rateLimitsByLimitId": {"renamed": {"secondary": {"usedPercent": 40}}}
                         }
                     },
                 }
@@ -177,9 +171,7 @@ class CodexStatusTest(unittest.TestCase):
             }
         )
         self.assertIsNone(snapshot.primary)
-        self.assertIn(
-            "multiple unknown limit ids", " ".join(snapshot.compatibility_warnings)
-        )
+        self.assertIn("multiple unknown limit ids", " ".join(snapshot.compatibility_warnings))
 
     def test_snapshot_warns_on_malformed_flat_rate_payload(self) -> None:
         snapshot = codex_status.build_account_snapshot(
@@ -191,17 +183,13 @@ class CodexStatusTest(unittest.TestCase):
             }
         )
         self.assertIsNone(snapshot.primary)
-        self.assertIn(
-            "malformed rate-limits payload", " ".join(snapshot.compatibility_warnings)
-        )
+        self.assertIn("malformed rate-limits payload", " ".join(snapshot.compatibility_warnings))
 
     def test_snapshot_warns_on_unknown_rate_shape(self) -> None:
         snapshot = codex_status.build_account_snapshot(
             {"responses": {2: {"result": {}}, 3: {"result": {"future": {}}}}}
         )
-        self.assertIn(
-            "unrecognized rate-limits payload", snapshot.compatibility_warnings[0]
-        )
+        self.assertIn("unrecognized rate-limits payload", snapshot.compatibility_warnings[0])
 
     def test_fetch_reset_credits_accepts_data_envelope_and_custom_url(self) -> None:
         with (

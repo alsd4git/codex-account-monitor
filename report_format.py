@@ -57,7 +57,9 @@ def format_window(window: Optional[CodexRateWindow]) -> str:
     if window.reset_at is not None:
         reset_dt = datetime.fromtimestamp(window.reset_at).astimezone()
         reset_in = f" ({format_duration((reset_dt - datetime.now().astimezone()).total_seconds())})"
-    duration = f"{window.window_duration_mins}m" if window.window_duration_mins is not None else "n/a"
+    duration = (
+        f"{window.window_duration_mins}m" if window.window_duration_mins is not None else "n/a"
+    )
     return (
         f"{window.label}: {window.used_percent:.1f}% used, "
         f"{window.remaining_percent:.1f}% left, reset {reset}{reset_in}, window {duration}"
@@ -120,7 +122,9 @@ def format_reset_credit_detail(credit: CodexRateLimitResetCredit) -> str:
     expires_in = ""
     if credit.expires_at is not None:
         expires_dt = datetime.fromtimestamp(credit.expires_at).astimezone()
-        expires_in = f" ({format_duration((expires_dt - datetime.now().astimezone()).total_seconds())})"
+        expires_in = (
+            f" ({format_duration((expires_dt - datetime.now().astimezone()).total_seconds())})"
+        )
     status = credit.status or "unknown"
     return f"{status}: granted {granted}, expires {expires}{expires_in}"
 
@@ -217,7 +221,9 @@ def format_reset_credits_minimal(reset_credits: CodexRateLimitResetCredits) -> s
         expires_in = ""
         if credit.expires_at is not None:
             expires_dt = datetime.fromtimestamp(credit.expires_at).astimezone()
-            expires_in = f" ({format_duration((expires_dt - datetime.now().astimezone()).total_seconds())})"
+            expires_in = (
+                f" ({format_duration((expires_dt - datetime.now().astimezone()).total_seconds())})"
+            )
         lines.append(f"   {index}. {status} · grant {granted}")
         lines.append(f"      ↳ scade {expires}{expires_in}")
     return "\n".join(lines)
@@ -287,9 +293,7 @@ def build_minimal_summary(run, snapshot: CodexAccountSnapshot, alerts: list[str]
     if snapshot.credits or snapshot.individual_limit:
         lines.append("")
         lines.append(
-            format_credits_with_allowance_minimal(
-                snapshot.credits, snapshot.individual_limit
-            )
+            format_credits_with_allowance_minimal(snapshot.credits, snapshot.individual_limit)
         )
     if snapshot.individual_limit:
         lines.append(format_individual_limit_reset_minimal(snapshot.individual_limit))
@@ -316,7 +320,9 @@ def build_minimal_summary(run, snapshot: CodexAccountSnapshot, alerts: list[str]
     return "\n".join(lines)
 
 
-def build_summary(run, snapshot: CodexAccountSnapshot, report_format: str, alerts: list[str]) -> str:
+def build_summary(
+    run, snapshot: CodexAccountSnapshot, report_format: str, alerts: list[str]
+) -> str:
     if report_format == "full":
         return build_full_summary(run, snapshot, alerts)
     return build_minimal_summary(run, snapshot, alerts)

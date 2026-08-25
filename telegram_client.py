@@ -69,7 +69,9 @@ def send_report(token: str, chat_id: str, summary: str, log_path: Path, report_f
 
     if report_format == "full":
         try:
-            retry_delivery(lambda: post_document(token, chat_id, "Log completo in allegato.", log_path))
+            retry_delivery(
+                lambda: post_document(token, chat_id, "Log completo in allegato.", log_path)
+            )
         except Exception as exc:  # pragma: no cover - best-effort delivery path
             errors.append(f"sendDocument failed: {exc}")
 

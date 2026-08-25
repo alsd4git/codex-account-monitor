@@ -80,7 +80,9 @@ def main() -> int:
 
     print(f"Installed {target_path}")
     if args.no_start:
-        print(f"Enabled {args.service_name}; start it with: systemctl --user start {args.service_name}")
+        print(
+            f"Enabled {args.service_name}; start it with: systemctl --user start {args.service_name}"
+        )
     else:
         print(f"Started {args.service_name}")
     return 0

@@ -115,9 +115,7 @@ def cron_escape(command: str) -> str:
     return command.replace("%", r"\%")
 
 
-def build_block(
-    times: list[str], uv_bin: str, log_path: str, env_file: str | None = None
-) -> str:
+def build_block(times: list[str], uv_bin: str, log_path: str, env_file: str | None = None) -> str:
     project_dir = Path(__file__).resolve().parent
     script_path = project_dir / "codex_ping_report.py"
     environment = ""
@@ -176,6 +174,11 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, RuntimeError, subprocess.CalledProcessError, argparse.ArgumentTypeError) as exc:
+    except (
+        OSError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+        argparse.ArgumentTypeError,
+    ) as exc:
         print(f"install_cron failed: {exc}", file=sys.stderr)
         raise SystemExit(1)
