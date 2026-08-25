@@ -32,9 +32,7 @@ class CronInstallerTest(unittest.TestCase):
         self.assertIn(">> '/tmp/codex ping.log' 2>&1", block)
 
     def test_build_block_escapes_percent_for_cron(self) -> None:
-        block = cron_installer.build_block(
-            ["08:05"], "/opt/uv%stable", "/tmp/report%Y.log"
-        )
+        block = cron_installer.build_block(["08:05"], "/opt/uv%stable", "/tmp/report%Y.log")
 
         self.assertIn(r"/opt/uv\%stable", block)
         self.assertIn(r"/tmp/report\%Y.log", block)
@@ -103,7 +101,10 @@ class SystemdInstallerTest(unittest.TestCase):
 
     def test_listener_install_targets_temporary_home(self) -> None:
         args = argparse.Namespace(
-            uv_bin="/usr/bin/uv", service_name="test-listener.service", no_start=False, dry_run=False
+            uv_bin="/usr/bin/uv",
+            service_name="test-listener.service",
+            no_start=False,
+            dry_run=False,
         )
         with (
             tempfile.TemporaryDirectory() as home,
@@ -116,7 +117,11 @@ class SystemdInstallerTest(unittest.TestCase):
             self.assertTrue(unit.is_file())
         self.assertEqual(
             systemctl.call_args_list,
-            [mock.call("daemon-reload"), mock.call("enable", args.service_name), mock.call("restart", args.service_name)],
+            [
+                mock.call("daemon-reload"),
+                mock.call("enable", args.service_name),
+                mock.call("restart", args.service_name),
+            ],
         )
 
     def test_remote_control_no_start_does_not_restart(self) -> None:
@@ -148,7 +153,7 @@ class SystemdInstallerTest(unittest.TestCase):
                 )
 
         self.assertIn('ExecStart="/opt/uv tools/uv" run', service)
-        self.assertIn("codex_ping_report.py\" --scheduled", service)
+        self.assertIn('codex_ping_report.py" --scheduled', service)
         self.assertIn('Environment="CODEX_PING_ENV_FILE=/tmp/codex ping.env"', service)
         self.assertIn("OnCalendar=*-*-* 08:00:00", timer)
         self.assertIn("OnCalendar=*-*-* 18:00:00", timer)
@@ -173,12 +178,8 @@ class SystemdInstallerTest(unittest.TestCase):
             mock.patch.object(timer_installer, "remove_managed_cron") as remove_cron,
         ):
             self.assertEqual(timer_installer.main(), 0)
-            self.assertTrue(
-                (Path(home) / ".config/systemd/user/test-ping.service").is_file()
-            )
-            self.assertTrue(
-                (Path(home) / ".config/systemd/user/test-ping.timer").is_file()
-            )
+            self.assertTrue((Path(home) / ".config/systemd/user/test-ping.service").is_file())
+            self.assertTrue((Path(home) / ".config/systemd/user/test-ping.timer").is_file())
         remove_cron.assert_called_once()
         self.assertEqual(
             systemctl.call_args_list,

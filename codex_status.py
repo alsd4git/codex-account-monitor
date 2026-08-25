@@ -174,7 +174,9 @@ def parse_iso_timestamp(value: Any) -> Optional[int]:
         return None
 
 
-def json_rpc_request(method: str, request_id: Optional[int] = None, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def json_rpc_request(
+    method: str, request_id: Optional[int] = None, params: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
     payload: Dict[str, Any] = {"method": method}
     if request_id is not None:
         payload["id"] = request_id
@@ -222,7 +224,9 @@ def parse_reset_credits(payload: Dict[str, Any]) -> CodexRateLimitResetCredits:
                 )
             )
 
-    parsed_credits.sort(key=lambda credit: credit.expires_at if credit.expires_at is not None else sys.maxsize)
+    parsed_credits.sort(
+        key=lambda credit: credit.expires_at if credit.expires_at is not None else sys.maxsize
+    )
     return CodexRateLimitResetCredits(
         available_count=available_count,
         credits=tuple(parsed_credits),
@@ -253,9 +257,7 @@ def fetch_reset_credits(timeout: int) -> CodexRateLimitResetCredits:
     # wrapped in `data` or `result`. Keep this optional endpoint best-effort.
     for wrapper in ("data", "result"):
         wrapped = payload.get(wrapper)
-        if isinstance(wrapped, dict) and (
-            "credits" in wrapped or "available_count" in wrapped
-        ):
+        if isinstance(wrapped, dict) and ("credits" in wrapped or "available_count" in wrapped):
             payload = wrapped
             break
     return parse_reset_credits(payload)
@@ -452,7 +454,9 @@ def parse_credits(payload: Optional[Dict[str, Any]]) -> Optional[CodexCredits]:
         except (TypeError, ValueError):
             balance = None
     return CodexCredits(
-        has_credits=payload.get("hasCredits") if isinstance(payload.get("hasCredits"), bool) else None,
+        has_credits=payload.get("hasCredits")
+        if isinstance(payload.get("hasCredits"), bool)
+        else None,
         unlimited=payload.get("unlimited") if isinstance(payload.get("unlimited"), bool) else None,
         balance=balance,
     )
@@ -513,7 +517,9 @@ def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
         requires_auth_value = account_result.get(
             "requiresOpenaiAuth", account_result.get("requires_openai_auth")
         )
-    requires_auth = bool(requires_auth_value) if requires_auth_value is not None else not bool(account)
+    requires_auth = (
+        bool(requires_auth_value) if requires_auth_value is not None else not bool(account)
+    )
 
     logged_in = bool(account)
     auth_mode = account.get("type") if isinstance(account, dict) else None

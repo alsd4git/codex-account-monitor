@@ -256,7 +256,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--reset-credit-warn-days",
         type=float,
-        default=float(os.environ.get("CODEX_RESET_CREDIT_WARN_DAYS", DEFAULT_RESET_CREDIT_WARN_DAYS)),
+        default=float(
+            os.environ.get("CODEX_RESET_CREDIT_WARN_DAYS", DEFAULT_RESET_CREDIT_WARN_DAYS)
+        ),
         help="Warn when an available manual reset expires within this many days. Use 0 to disable. Default: %(default)s",
     )
     parser.set_defaults(telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN", ""))
@@ -756,9 +758,7 @@ def build_credits_summary(args: argparse.Namespace) -> str:
         )
     if snapshot.individual_limit:
         lines.append(
-            report_formatter.format_individual_limit_reset_minimal(
-                snapshot.individual_limit
-            )
+            report_formatter.format_individual_limit_reset_minimal(snapshot.individual_limit)
         )
     if snapshot.reset_credits:
         lines.append(report_formatter.format_reset_credits_minimal(snapshot.reset_credits))
@@ -774,7 +774,10 @@ def is_expected_poll_timeout(exc: Exception) -> bool:
 
 def telegram_help_text() -> str:
     return "\n".join(
-        ["Comandi disponibili:", *(f"/{item['command']} - {item['description']}" for item in TELEGRAM_COMMANDS)]
+        [
+            "Comandi disponibili:",
+            *(f"/{item['command']} - {item['description']}" for item in TELEGRAM_COMMANDS),
+        ]
     )
 
 
@@ -958,11 +961,16 @@ def handle_telegram_message(
         )
         return
     try:
-        telegram_client.send_report(args.telegram_token, str(chat_id), result.summary, result.log_path, report_format)
+        telegram_client.send_report(
+            args.telegram_token, str(chat_id), result.summary, result.log_path, report_format
+        )
     finally:
         finalize_log(result.log_path, args.keep_log, args.log_retention_days)
     if result.exit_code != 0:
-        print(f"Telegram command {command} finished with exit code {result.exit_code}", file=sys.stderr)
+        print(
+            f"Telegram command {command} finished with exit code {result.exit_code}",
+            file=sys.stderr,
+        )
 
 
 def run_telegram_listener(args: argparse.Namespace) -> int:
@@ -974,7 +982,7 @@ def run_telegram_listener(args: argparse.Namespace) -> int:
     try:
         return run_telegram_listener_unlocked(args)
     finally:
-            release_lock(lock_descriptor)
+        release_lock(lock_descriptor)
 
 
 def run_telegram_listener_unlocked(args: argparse.Namespace) -> int:
@@ -998,7 +1006,11 @@ def run_telegram_listener_unlocked(args: argparse.Namespace) -> int:
     offset = None
     if not args.telegram_replay_updates:
         updates = telegram_client.get_updates(args.telegram_token, None, 0)
-        update_ids = [update.get("update_id") for update in updates if isinstance(update.get("update_id"), int)]
+        update_ids = [
+            update.get("update_id")
+            for update in updates
+            if isinstance(update.get("update_id"), int)
+        ]
         if update_ids:
             offset = max(update_ids) + 1
 
@@ -1010,7 +1022,9 @@ def run_telegram_listener_unlocked(args: argparse.Namespace) -> int:
     poll_timeout_errors = 0
     while True:
         try:
-            updates = telegram_client.get_updates(args.telegram_token, offset, args.telegram_poll_timeout)
+            updates = telegram_client.get_updates(
+                args.telegram_token, offset, args.telegram_poll_timeout
+            )
             poll_timeout_errors = 0
             for update in updates:
                 update_id = update.get("update_id")
@@ -1071,7 +1085,10 @@ def main() -> int:
             try:
                 send_persistent_failure_alert(args)
             except (OSError, error.URLError, RuntimeError, json.JSONDecodeError) as alert_error:
-                print(f"Persistent failure alert could not be delivered: {alert_error}", file=sys.stderr)
+                print(
+                    f"Persistent failure alert could not be delivered: {alert_error}",
+                    file=sys.stderr,
+                )
         return 1
 
     if args.json:

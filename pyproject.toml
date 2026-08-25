@@ -12,3 +12,10 @@ package = false
 
 [tool.uv.sources]
 telegram-bot-core = { git = "https://github.com/alsd4git/telegram-bot-core.git", tag = "v0.1.0" }
+
+[dependency-groups]
+dev = ["ruff>=0.13,<1"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

@@ -13,9 +13,7 @@ import telegram_client
 class TelegramClientTest(unittest.TestCase):
     def test_post_json_delegates_to_shared_bot_api_client(self) -> None:
         with mock.patch.object(telegram_client, "TelegramBotApi") as api:
-            telegram_client.post_json(
-                "TOKEN", "sendMessage", {"chat_id": "1", "text": "hello"}
-            )
+            telegram_client.post_json("TOKEN", "sendMessage", {"chat_id": "1", "text": "hello"})
 
         api.assert_called_once_with("TOKEN")
         api.return_value.call.assert_called_once_with(
@@ -53,21 +51,15 @@ class TelegramClientTest(unittest.TestCase):
 
     def test_send_report_aggregates_delivery_errors(self) -> None:
         with (
-            mock.patch.object(
-                telegram_client, "post_json", side_effect=OSError("offline")
-            ),
+            mock.patch.object(telegram_client, "post_json", side_effect=OSError("offline")),
             mock.patch.object(
                 telegram_client,
                 "post_document",
                 side_effect=OSError("offline document"),
             ),
         ):
-            with self.assertRaisesRegex(
-                RuntimeError, "sendMessage failed.*sendDocument failed"
-            ):
-                telegram_client.send_report(
-                    "token", "1", "summary", Path("log"), "full"
-                )
+            with self.assertRaisesRegex(RuntimeError, "sendMessage failed.*sendDocument failed"):
+                telegram_client.send_report("token", "1", "summary", Path("log"), "full")
 
     def test_send_message_retries_a_transient_transport_error(self) -> None:
         with (
@@ -94,9 +86,7 @@ class TelegramClientTest(unittest.TestCase):
                 telegram_client.post_document("token", "1", "summary", log)
 
     def test_get_updates_normalizes_invalid_result(self) -> None:
-        with mock.patch.object(
-            telegram_client.TelegramBotApi, "get_updates", return_value=[]
-        ):
+        with mock.patch.object(telegram_client.TelegramBotApi, "get_updates", return_value=[]):
             self.assertEqual(telegram_client.get_updates("token", 3, 10), [])
 
 

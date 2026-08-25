@@ -99,7 +99,9 @@ def unit_text(
     calendar_text = "\n".join(calendar_entries)
     environment = ""
     if env_file:
-        environment = f"Environment={systemd_quote(f'CODEX_PING_ENV_FILE={Path(env_file).expanduser()}')}\n"
+        environment = (
+            f"Environment={systemd_quote(f'CODEX_PING_ENV_FILE={Path(env_file).expanduser()}')}\n"
+        )
     service = f"""[Unit]
 Description=Codex ping report
 After=network-online.target
