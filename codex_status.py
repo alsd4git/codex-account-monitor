@@ -118,11 +118,7 @@ class CodexAccountSnapshot:
         return bool(self.auth_error) or (not self.logged_in and self.requires_openai_auth)
 
 
-def resolve_codex_binary(shell: str) -> str:
-    configured = os.environ.get("CODEX_BIN", "").strip()
-    if configured:
-        return configured
-
+def _resolve_codex_binary_from_path(shell: str) -> str:
     local = shutil.which(DEFAULT_CODEX_BIN)
     if local:
         return local
@@ -142,6 +138,31 @@ def resolve_codex_binary(shell: str) -> str:
     raise FileNotFoundError(
         "Unable to locate the codex binary. Set CODEX_BIN or ensure `codex` is on PATH."
     )
+
+
+def resolve_codex_binary_with_warning(shell: str) -> tuple[str, Optional[str]]:
+    configured = os.environ.get("CODEX_BIN", "").strip()
+    if configured:
+        configured_path = Path(configured).expanduser()
+        if configured_path.is_file() and os.access(configured_path, os.X_OK):
+            return str(configured_path), None
+        if "/" not in configured:
+            resolved_configured = shutil.which(configured)
+            if resolved_configured:
+                return resolved_configured, None
+
+        fallback = _resolve_codex_binary_from_path(shell)
+        warning = (
+            f"CODEX_BIN non disponibile ({configured}); usato fallback ({fallback}). "
+            "Aggiorna o rimuovi CODEX_BIN."
+        )
+        return fallback, warning
+
+    return _resolve_codex_binary_from_path(shell), None
+
+
+def resolve_codex_binary(shell: str) -> str:
+    return resolve_codex_binary_with_warning(shell)[0]
 
 
 def build_codex_env(codex_bin: str) -> Dict[str, str]:
