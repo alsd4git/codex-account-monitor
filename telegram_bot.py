@@ -7,9 +7,10 @@ import os
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any
 
 from telegram_bot_core import (
     TelegramAccessPolicy,
@@ -92,7 +93,7 @@ def telegram_command_usage(command: str) -> str:
     return telegram_help_text()
 
 
-def resolve_telegram_command(text: object) -> Optional[tuple[str, tuple[str, ...]]]:
+def resolve_telegram_command(text: object) -> tuple[str, tuple[str, ...]] | None:
     parsed = parse_telegram_command(text)
     if parsed is None:
         return None
@@ -111,7 +112,7 @@ def sync_telegram_commands(token: str) -> None:
 
 def handle_telegram_message(
     args: Any,
-    message: Dict[str, Any],
+    message: dict[str, Any],
     access_policy: TelegramAccessPolicy,
     handlers: BotHandlers,
 ) -> None:
