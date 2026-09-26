@@ -95,6 +95,14 @@ class CodexPingHelpersTest(unittest.TestCase):
             ("status", ("full",)),
         )
         self.assertEqual(
+            app.resolve_telegram_command("/fullresetcredits"),
+            ("credits", ("legacy-reset",)),
+        )
+        self.assertEqual(
+            app.resolve_telegram_command("/resetcredits"),
+            ("credits", ("legacy-reset",)),
+        )
+        self.assertEqual(
             app.resolve_telegram_command("/restartremote"),
             ("remote", ("restart",)),
         )
@@ -155,6 +163,84 @@ class CodexPingHelpersTest(unittest.TestCase):
             "TOKEN", "10", "full status", Path("status.log"), "full"
         )
         finalize_log.assert_called_once_with(Path("status.log"), False, 14)
+
+    def test_handle_credits_full_routes_to_complete_credit_summary(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+        message = {"from": {"id": 1}, "chat": {"id": 10}, "text": "/credits full"}
+
+        with (
+            mock.patch.object(
+                app, "build_credits_summary", return_value="full credits"
+            ) as build_credits_summary,
+            mock.patch.object(app, "build_full_reset_credits_summary") as legacy_summary,
+            mock.patch.object(telegram_client, "send_message") as send_message,
+        ):
+            app.handle_telegram_message(args, message, policy)
+
+        build_credits_summary.assert_called_once_with(args, full=True)
+        legacy_summary.assert_not_called()
+        send_message.assert_called_once_with("TOKEN", 10, "full credits")
+
+    def test_legacy_reset_credit_aliases_keep_their_existing_summary(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+
+        for command in ("/fullresetcredits", "/resetcredits"):
+            message = {"from": {"id": 1}, "chat": {"id": 10}, "text": command}
+            with (
+                mock.patch.object(app, "build_credits_summary") as build_credits_summary,
+                mock.patch.object(
+                    app, "build_full_reset_credits_summary", return_value="reset details"
+                ) as legacy_summary,
+                mock.patch.object(telegram_client, "send_message") as send_message,
+            ):
+                app.handle_telegram_message(args, message, policy)
+
+            build_credits_summary.assert_not_called()
+            legacy_summary.assert_called_once_with(args)
+            send_message.assert_called_once_with("TOKEN", 10, "reset details")
+
+    def test_full_credits_summary_keeps_balance_allowance_and_full_reset_details(self) -> None:
+        now = datetime.now().astimezone()
+        reset_credits = parse_reset_credits(
+            {
+                "available_count": 1,
+                "credits": [
+                    {
+                        "status": "available",
+                        "granted_at": now.isoformat(),
+                        "expires_at": (now + timedelta(days=10)).isoformat(),
+                    }
+                ],
+            }
+        )
+        snapshot = CodexAccountSnapshot(
+            logged_in=True,
+            requires_openai_auth=False,
+            credits=CodexCredits(has_credits=True, unlimited=False, balance=42),
+            individual_limit=CodexIndividualLimit(
+                limit=1000, used=400, remaining_percent=60, reset_at=None
+            ),
+            reset_credits=reset_credits,
+        )
+        args = mock.Mock(shell="bash", rpc_timeout=5, reset_credits_timeout=5)
+
+        with (
+            mock.patch.object(
+                app, "resolve_codex_binary_with_warning", return_value=("/usr/bin/codex", None)
+            ),
+            mock.patch.object(app, "call_codex_app_server", return_value={}),
+            mock.patch.object(app, "build_account_snapshot", return_value=snapshot),
+            mock.patch.object(app, "add_reset_credits", return_value=snapshot),
+        ):
+            summary = app.build_credits_summary(args, full=True)
+
+        self.assertIn("Crediti: 42 residui", summary)
+        self.assertIn("Crediti individuali: 600 residui · 1000 assegnati", summary)
+        self.assertIn("Reset crediti individuali: n/a", summary)
+        self.assertIn("Reset manuali: 1 disponibile", summary)
+        self.assertIn("available: granted", summary)
 
     def test_unknown_command_returns_canonical_help(self) -> None:
         policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))

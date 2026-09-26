@@ -51,6 +51,7 @@ from telegram_bot_core import (
 import report_format as report_formatter
 import telegram_client
 from codex_status import (
+    CodexAccountSnapshot,
     add_reset_credits,
     build_account_snapshot,
     call_codex_app_server,
@@ -106,8 +107,8 @@ TELEGRAM_COMMAND_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
     "limits": ("status", ()),
     "fullstatus": ("status", ("full",)),
     "crediti": ("credits", ()),
-    "fullresetcredits": ("credits", ("full",)),
-    "resetcredits": ("credits", ("full",)),
+    "fullresetcredits": ("credits", ("legacy-reset",)),
+    "resetcredits": ("credits", ("legacy-reset",)),
     "fullping": ("ping", ("full",)),
     "diagnostics": ("services", ("diag",)),
     "diagnostica": ("services", ("diag",)),
@@ -813,11 +814,16 @@ def build_remote_control_health_summary(args: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
-def build_full_reset_credits_summary(args: argparse.Namespace) -> str:
+def _load_credits_snapshot(args: argparse.Namespace) -> tuple[CodexAccountSnapshot, Optional[str]]:
     codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
     snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
+    return snapshot, binary_warning
+
+
+def build_full_reset_credits_summary(args: argparse.Namespace) -> str:
+    snapshot, binary_warning = _load_credits_snapshot(args)
     if snapshot.auth_problem:
         lines = [f"❌ Codex auth non valida: {snapshot.auth_status_label}"]
     elif snapshot.reset_credits:
@@ -831,31 +837,37 @@ def build_full_reset_credits_summary(args: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
-def build_credits_summary(args: argparse.Namespace) -> str:
-    codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
-    rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
-    snapshot = build_account_snapshot(rpc_payload)
-    snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
+def build_credits_summary(args: argparse.Namespace, full: bool = False) -> str:
+    snapshot, binary_warning = _load_credits_snapshot(args)
     if snapshot.auth_problem:
         return f"❌ Codex auth non valida: {snapshot.auth_status_label}"
 
     lines = [f"🔐 Login: {snapshot.auth_status_label}"]
     if binary_warning:
         lines.append(f"⚠️ {binary_warning}")
-    if snapshot.credits or snapshot.individual_limit:
+    if snapshot.individual_limit:
         lines.append(
             report_formatter.format_credits_with_allowance_minimal(
                 snapshot.credits, snapshot.individual_limit
             )
         )
+        if full:
+            lines.append(f"💳 {report_formatter.format_credits(snapshot.credits)}")
+    elif full or snapshot.credits:
+        lines.append(f"💳 {report_formatter.format_credits(snapshot.credits)}")
     if snapshot.individual_limit:
         lines.append(
             report_formatter.format_individual_limit_reset_minimal(snapshot.individual_limit)
         )
     if snapshot.reset_credits:
-        lines.append(report_formatter.format_reset_credits_minimal(snapshot.reset_credits))
+        if full:
+            lines.append(report_formatter.format_reset_credits(snapshot.reset_credits))
+        else:
+            lines.append(report_formatter.format_reset_credits_minimal(snapshot.reset_credits))
     elif snapshot.reset_credits_error:
         lines.append(f"🔁 Reset manuali: unavailable ({snapshot.reset_credits_error})")
+    elif full:
+        lines.append(report_formatter.format_reset_credits(None))
     return "\n".join(lines)
 
 
@@ -1093,6 +1105,8 @@ def handle_telegram_message(
         if not command_args:
             summary = build_credits_summary(args)
         elif command_args == ("full",):
+            summary = build_credits_summary(args, full=True)
+        elif command_args == ("legacy-reset",):
             summary = build_full_reset_credits_summary(args)
         else:
             telegram_client.send_message(

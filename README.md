@@ -245,7 +245,7 @@ uv run codex_ping_report.py --listen
 Comandi canonici:
 
 - `/status [full]` legge login, crediti, reset manuali e limiti senza aprire la finestra 5h.
-- `/credits [full]` legge crediti e reset manuali; `full` mostra il dettaglio completo dei reset.
+- `/credits [full]` legge saldo, allowance individuale e reset manuali; `full` aggiunge il dettaglio completo dei reset.
 - `/ping [full]` esegue il ping reale e apre/aggiorna la finestra 5h.
 - `/services [diag]` mostra i servizi systemd; `diag` aggiunge timer, lingering e streak errori.
 - `/remote [status|restart]` verifica remote-control oppure ne richiede esplicitamente il riavvio.
