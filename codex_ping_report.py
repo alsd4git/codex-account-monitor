@@ -79,6 +79,8 @@ CODEX_PING_TIMER = "codex-ping.timer"
 LISTENER_LOCK_BASENAME = "codex-ping-bot"
 PING_LOCK_BASENAME = "codex-ping-execution"
 FAILURE_STATE_FILENAME = "scheduled-failures.json"
+
+
 @dataclass(frozen=True)
 class TelegramCommandSpec:
     name: str
@@ -612,9 +614,7 @@ def build_json_report(result: ReportResult) -> Dict[str, Any]:
         },
         "window_observation": {
             "transition": result.window_transition,
-            "before_primary": serialize_window(
-                getattr(result.before_snapshot, "primary", None)
-            ),
+            "before_primary": serialize_window(getattr(result.before_snapshot, "primary", None)),
         },
         "compatibility_warnings": list(snapshot.compatibility_warnings),
         "alerts": result.alerts,
@@ -884,9 +884,7 @@ def resolve_telegram_command(text: object) -> Optional[tuple[str, tuple[str, ...
     parsed = parse_telegram_command(text)
     if parsed is None:
         return None
-    target, implied_arguments = TELEGRAM_COMMAND_ALIASES.get(
-        parsed.name, (parsed.name, ())
-    )
+    target, implied_arguments = TELEGRAM_COMMAND_ALIASES.get(parsed.name, (parsed.name, ()))
     return target, implied_arguments + parsed.arguments
 
 
@@ -951,7 +949,9 @@ def run_report(args: argparse.Namespace, status_only: bool, report_format: str) 
     before_error = None
     if not status_only:
         try:
-            before_snapshot = build_account_snapshot(call_codex_app_server(args.rpc_timeout, codex_bin))
+            before_snapshot = build_account_snapshot(
+                call_codex_app_server(args.rpc_timeout, codex_bin)
+            )
         except (OSError, RuntimeError) as exc:
             before_error = str(exc)
     if status_only:
@@ -1074,21 +1074,15 @@ def handle_telegram_message(
                 args.telegram_token, chat_id, restart_codex_remote_control_service()
             )
             return
-        telegram_client.send_message(
-            args.telegram_token, chat_id, telegram_command_usage("remote")
-        )
+        telegram_client.send_message(args.telegram_token, chat_id, telegram_command_usage("remote"))
         return
 
     if command == "services":
         if not command_args:
-            telegram_client.send_message(
-                args.telegram_token, chat_id, build_services_summary()
-            )
+            telegram_client.send_message(args.telegram_token, chat_id, build_services_summary())
             return
         if command_args == ("diag",):
-            telegram_client.send_message(
-                args.telegram_token, chat_id, build_diagnostics_summary()
-            )
+            telegram_client.send_message(args.telegram_token, chat_id, build_diagnostics_summary())
             return
         telegram_client.send_message(
             args.telegram_token, chat_id, telegram_command_usage("services")
@@ -1115,9 +1109,7 @@ def handle_telegram_message(
         return
 
     if command_args not in ((), ("full",)):
-        telegram_client.send_message(
-            args.telegram_token, chat_id, telegram_command_usage(command)
-        )
+        telegram_client.send_message(args.telegram_token, chat_id, telegram_command_usage(command))
         return
 
     status_only = command == "status"

@@ -64,6 +64,7 @@ class CodexPingHelpersTest(unittest.TestCase):
         self.assertIn('"session_id": "abc-123"', observation)
         self.assertIn('"before_primary"', observation)
         self.assertNotIn("email", observation)
+
     def test_telegram_help_uses_the_registered_command_definitions(self) -> None:
         help_text = app.telegram_help_text()
 
