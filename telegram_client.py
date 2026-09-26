@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib import error
 
-from telegram_bot_core import TelegramBotApi, parse_telegram_ids
+from telegram_bot_core import TelegramBotApi, parse_telegram_ids, split_telegram_message
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+MAX_MESSAGE_CHARACTERS = 4096
 DELIVERY_ATTEMPTS = 3
 DELIVERY_RETRY_DELAYS = (1, 2)
 
@@ -46,9 +47,13 @@ def set_commands(token: str, commands: list[Dict[str, str]]) -> Dict[str, Any]:
 
 
 def send_message(token: str, chat_id: str | int, text: str) -> Dict[str, Any]:
-    return retry_delivery(
-        lambda: post_json(token, "sendMessage", {"chat_id": chat_id, "text": text})
-    )
+    chunks = split_telegram_message(text, limit=MAX_MESSAGE_CHARACTERS) or [text]
+    response: Dict[str, Any] = {}
+    for chunk in chunks:
+        response = retry_delivery(
+            lambda chunk=chunk: post_json(token, "sendMessage", {"chat_id": chat_id, "text": chunk})
+        )
+    return response
 
 
 def post_document(token: str, chat_id: str, caption: str, log_path: Path) -> Dict[str, Any]:

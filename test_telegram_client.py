@@ -11,6 +11,21 @@ import telegram_client
 
 
 class TelegramClientTest(unittest.TestCase):
+    def test_send_message_splits_long_text_without_losing_content(self) -> None:
+        text = "x" * (telegram_client.MAX_MESSAGE_CHARACTERS + 17)
+        with mock.patch.object(
+            telegram_client, "post_json", return_value={"ok": True}
+        ) as post_json:
+            response = telegram_client.send_message("token", "1", text)
+
+        chunks = [call.args[2]["text"] for call in post_json.call_args_list]
+        self.assertEqual(response, {"ok": True})
+        self.assertEqual(len(chunks), 2)
+        self.assertEqual("".join(chunks), text)
+        self.assertTrue(
+            all(len(chunk) <= telegram_client.MAX_MESSAGE_CHARACTERS for chunk in chunks)
+        )
+
     def test_post_json_delegates_to_shared_bot_api_client(self) -> None:
         with mock.patch.object(telegram_client, "TelegramBotApi") as api:
             telegram_client.post_json("TOKEN", "sendMessage", {"chat_id": "1", "text": "hello"})

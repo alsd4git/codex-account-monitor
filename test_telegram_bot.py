@@ -149,6 +149,18 @@ class TelegramBotTest(unittest.TestCase):
         send_message.assert_not_called()
         bot_handlers.run_report.assert_not_called()
 
+    def test_unauthorized_chat_is_rejected_before_routing(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+        message = {"from": {"id": 1}, "chat": {"id": 11}, "text": "/status"}
+        bot_handlers = handlers()
+
+        with mock.patch.object(telegram_client, "send_message") as send_message:
+            telegram_bot.handle_telegram_message(args, message, policy, bot_handlers)
+
+        send_message.assert_not_called()
+        bot_handlers.run_report.assert_not_called()
+
     def test_remote_restart_routes_to_explicit_restart_action(self) -> None:
         policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
         args = mock.Mock(telegram_token="TOKEN")
