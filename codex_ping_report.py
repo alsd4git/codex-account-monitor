@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run `codex_ping`, capture a full log, and ship a recap to Telegram.
 
-This script is intentionally stdlib-only so it can run from cron without a
-virtualenv. It assumes the Codex CLI is installed locally and that the current
-user is already logged in.
+This script is designed to run through uv with the project's small shared
+Telegram dependency. It assumes the Codex CLI is installed locally and that
+the current user is already logged in.
 
 Environment variables:
   TELEGRAM_BOT_TOKEN   Telegram bot token used to post the recap/log.
