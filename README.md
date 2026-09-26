@@ -391,7 +391,7 @@ Struttura principale:
 Check rapidi:
 
 ```bash
-python3 -m py_compile codex_ping_report.py codex_status.py telegram_bot.py telegram_client.py report_format.py test_codex_ping.py test_telegram_bot.py test_weekly_watch.py install_cron.py install_systemd_ping_timer.py install_systemd_user.py install_codex_remote_control_systemd_user.py install_systemd_weekly_watch.py codex_weekly_watch.py
+python3 -m py_compile codex_ping_report.py codex_status.py telegram_bot.py telegram_client.py report_format.py test_codex_ping.py test_telegram_bot.py test_weekly_watch.py install_cron.py install_systemd_ping_timer.py install_systemd_user.py install_codex_remote_control_systemd_user.py install_systemd_weekly_watch.py systemd_utils.py codex_weekly_watch.py
 python3 -m unittest -v
 uv run codex_ping_report.py --status-only --dry-run
 ```
