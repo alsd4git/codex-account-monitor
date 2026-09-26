@@ -6,8 +6,6 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
-from pathlib import Path
-
 import systemd_utils
 
 SERVICE_NAME = "codex-remote-control.service"
@@ -35,6 +33,7 @@ def parse_args() -> argparse.Namespace:
 
 service_dir = systemd_utils.service_dir
 run_systemctl = systemd_utils.run_systemctl
+
 
 def unit_text() -> str:
     return """[Unit]
