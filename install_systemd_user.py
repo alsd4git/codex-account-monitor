@@ -44,6 +44,7 @@ systemd_quote = systemd_utils.systemd_quote
 systemd_directory = systemd_utils.systemd_directory
 run_systemctl = systemd_utils.run_systemctl
 
+
 def unit_text(uv_bin: str) -> str:
     project_dir = Path(__file__).resolve().parent
     script_path = project_dir / "codex_ping_report.py"
