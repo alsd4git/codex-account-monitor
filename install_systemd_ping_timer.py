@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import install_cron
+import systemd_utils
 
 SERVICE_NAME = "codex-ping.service"
 TIMER_NAME = "codex-ping.timer"
@@ -67,22 +68,10 @@ def parse_time(value: str) -> tuple[int, int]:
     return install_cron.parse_time(value)
 
 
-def systemd_quote(value: str) -> str:
-    if not value.strip():
-        raise ValueError("systemd argument must not be empty")
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
-    return f'"{escaped}"'
-
-
-def systemd_directory(value: str) -> str:
-    path = Path(value)
-    if not path.is_absolute():
-        raise ValueError("systemd working directory must be absolute")
-    return str(path).replace("\\", "\\\\").replace(" ", "\\x20").replace("%", "%%")
-
-
-def service_dir() -> Path:
-    return Path.home() / ".config" / "systemd" / "user"
+systemd_quote = systemd_utils.systemd_quote
+systemd_directory = systemd_utils.systemd_directory
+service_dir = systemd_utils.service_dir
+run_systemctl = systemd_utils.run_systemctl
 
 
 def unit_text(
@@ -129,10 +118,6 @@ WantedBy=timers.target
     return service, timer
 
 
-def run_systemctl(*args: str) -> None:
-    subprocess.run(["systemctl", "--user", *args], check=True)
-
-
 def remove_managed_cron() -> None:
     crontab = install_cron.strip_managed_block(install_cron.current_crontab())
     install_cron.install_crontab(f"{crontab}\n" if crontab else "")
@@ -149,14 +134,16 @@ def main() -> int:
         return 0
 
     target_dir = service_dir()
-    target_dir.mkdir(parents=True, exist_ok=True)
-    (target_dir / args.service_name).write_text(service, encoding="utf-8")
-    (target_dir / args.timer_name).write_text(timer, encoding="utf-8")
-
-    run_systemctl("daemon-reload")
-    run_systemctl("enable", args.timer_name)
-    if not args.no_start:
-        run_systemctl("restart", args.timer_name)
+    systemd_utils.install_user_units(
+        {
+            args.service_name: service,
+            args.timer_name: timer,
+        },
+        args.timer_name,
+        args.no_start,
+        target_dir=target_dir,
+        systemctl=run_systemctl,
+    )
     if not args.keep_cron:
         remove_managed_cron()
 

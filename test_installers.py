@@ -13,6 +13,7 @@ import install_cron as cron_installer
 import install_systemd_ping_timer as timer_installer
 import install_systemd_user as systemd_installer
 import install_systemd_weekly_watch as weekly_installer
+import systemd_utils
 
 
 class CronInstallerTest(unittest.TestCase):
@@ -71,8 +72,62 @@ class CronInstallerTest(unittest.TestCase):
 class SystemdInstallerTest(unittest.TestCase):
     def test_systemd_quote_escapes_backslash_quote_and_specifier(self) -> None:
         self.assertEqual(
-            systemd_installer.systemd_quote('a\\b"c%d'),
+            systemd_utils.systemd_quote('a\\b"c%d'),
             '"a\\\\b\\"c%%d"',
+        )
+
+    def test_shared_install_user_units_writes_and_activates_requested_unit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target_dir = Path(directory)
+            systemctl = mock.Mock()
+
+            installed = systemd_utils.install_user_units(
+                {
+                    "example.service": "[Service]\nType=oneshot\n",
+                    "example.timer": "[Timer]\nPersistent=true\n",
+                },
+                "example.timer",
+                False,
+                target_dir=target_dir,
+                systemctl=systemctl,
+            )
+
+            self.assertEqual(
+                (target_dir / "example.service").read_text(encoding="utf-8"),
+                "[Service]\nType=oneshot\n",
+            )
+            self.assertEqual(
+                (target_dir / "example.timer").read_text(encoding="utf-8"),
+                "[Timer]\nPersistent=true\n",
+            )
+            self.assertEqual(installed["example.timer"], target_dir / "example.timer")
+
+        self.assertEqual(
+            systemctl.call_args_list,
+            [
+                mock.call("daemon-reload"),
+                mock.call("enable", "example.timer"),
+                mock.call("restart", "example.timer"),
+            ],
+        )
+
+    def test_shared_install_user_units_no_start_skips_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            systemctl = mock.Mock()
+            systemd_utils.install_user_units(
+                {"example.service": "[Service]\nType=simple\n"},
+                "example.service",
+                True,
+                target_dir=Path(directory),
+                systemctl=systemctl,
+            )
+
+        self.assertEqual(
+            systemctl.call_args_list,
+            [
+                mock.call("daemon-reload"),
+                mock.call("enable", "example.service"),
+            ],
         )
 
     def test_listener_unit_quotes_paths(self) -> None:
