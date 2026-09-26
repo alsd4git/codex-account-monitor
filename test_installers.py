@@ -12,6 +12,7 @@ import install_codex_remote_control_systemd_user as remote_installer
 import install_cron as cron_installer
 import install_systemd_ping_timer as timer_installer
 import install_systemd_user as systemd_installer
+import install_systemd_weekly_watch as weekly_installer
 
 
 class CronInstallerTest(unittest.TestCase):
@@ -181,6 +182,51 @@ class SystemdInstallerTest(unittest.TestCase):
             self.assertTrue((Path(home) / ".config/systemd/user/test-ping.service").is_file())
             self.assertTrue((Path(home) / ".config/systemd/user/test-ping.timer").is_file())
         remove_cron.assert_called_once()
+        self.assertEqual(
+            systemctl.call_args_list,
+            [
+                mock.call("daemon-reload"),
+                mock.call("enable", args.timer_name),
+                mock.call("restart", args.timer_name),
+            ],
+        )
+
+    def test_weekly_watch_unit_uses_five_minute_calendar_and_quotes_paths(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
+            fake_module = Path(directory) / "install_systemd_weekly_watch.py"
+            with mock.patch.object(weekly_installer, "__file__", str(fake_module)):
+                service, timer = weekly_installer.unit_text(
+                    "/opt/uv tools/uv",
+                    "test-weekly.service",
+                    "test-weekly.timer",
+                    "/tmp/codex ping.env",
+                )
+
+        self.assertIn('ExecStart="/opt/uv tools/uv" run', service)
+        self.assertIn('codex_weekly_watch.py"', service)
+        self.assertIn('Environment="CODEX_PING_ENV_FILE=/tmp/codex ping.env"', service)
+        self.assertIn("OnCalendar=*-*-* *:00/5:00", timer)
+        self.assertIn("Persistent=true", timer)
+        self.assertIn("AccuracySec=30s", timer)
+
+    def test_weekly_watch_install_targets_temporary_home(self) -> None:
+        args = argparse.Namespace(
+            uv_bin="/usr/bin/uv",
+            service_name="test-weekly.service",
+            timer_name="test-weekly.timer",
+            env_file=None,
+            no_start=False,
+            dry_run=False,
+        )
+        with (
+            tempfile.TemporaryDirectory() as home,
+            mock.patch.object(weekly_installer, "parse_args", return_value=args),
+            mock.patch.object(Path, "home", return_value=Path(home)),
+            mock.patch.object(weekly_installer, "run_systemctl") as systemctl,
+        ):
+            self.assertEqual(weekly_installer.main(), 0)
+            self.assertTrue((Path(home) / ".config/systemd/user/test-weekly.service").is_file())
+            self.assertTrue((Path(home) / ".config/systemd/user/test-weekly.timer").is_file())
         self.assertEqual(
             systemctl.call_args_list,
             [
