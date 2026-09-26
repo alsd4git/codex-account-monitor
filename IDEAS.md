@@ -1,84 +1,49 @@
-# Codex Ping Notes
+# Codex Account Monitor Notes
 
 ## Stato attuale
 
-- Il ping giornaliero è attivo alle `08:00` e `18:00` via cron.
-- Lo script principale resta `codex_ping_report.py`.
-- Il recap Telegram di default è compatto.
-- Il report completo resta disponibile con `CODEX_PING_REPORT_FORMAT=full` o `--report-format full`.
-
-## Cosa fa ora
-
-- Lancia `codex exec --skip-git-repo-check --model gpt-5.4-mini -c model_reasoning_effort=medium ping`.
-- Legge lo stato di login via `codex app-server`.
-- Legge i limiti `5h` e `weekly`.
-- Stampa il tempo al reset.
-- Invia il recap su Telegram usando sempre la stessa `chat_id`.
-- Cancella il log temporaneo locale a fine run, salvo `--keep-log`.
+- Il ping programmato usa come soluzione canonica un timer `systemd --user` alle `08:00` e `18:00`.
+- Il supporto cron resta disponibile solo come percorso legacy/migrazione.
+- Il comando di ping predefinito usa `gpt-6-luna` con reasoning `low`.
+- Il recap Telegram di default e' compatto; i report completi restano disponibili con `full`.
+- Il bot Telegram usa un registry unico dei comandi, allowlist utente/chat e splitting automatico dei messaggi oltre il limite Telegram.
+- Il watcher settimanale opzionale controlla il reset ogni cinque minuti e puo' eseguire il ping subito dopo un reset osservato.
+- `codex remote-control` puo' essere gestito con un servizio `systemd --user` separato.
 
 ## Idee future
 
-### 1. Tre ping fissi al giorno
+### Telegram UX
 
-Possibile schema:
+Possibili miglioramenti, da valutare solo se portano un beneficio concreto:
 
-- `08:00` per aprire la giornata.
-- `13:00` per separare il blocco mattina/pomeriggio.
-- `18:00` per chiudere la giornata.
+- pulsanti inline per aggiornare uno stato o aprire i dettagli;
+- conferma esplicita per azioni distruttive come il restart di remote-control;
+- esposizione di `retry_after` nel package `telegram-bot-core` per gestire meglio eventuali rate limit API;
+- eventuale cooldown per comandi costosi se il bot viene usato da piu' utenti.
 
-Vantaggi:
+I callback inline richiederebbero prima il supporto a `callback_query` in
+`telegram-bot-core`; oggi il core richiede solo update di tipo `message`.
 
-- comportamento semplice e prevedibile
-- facile da debuggare
-- nessuna logica di scheduling dinamico
+### Packaging
 
-### 2. Ping dinamico sul reset settimanale
+Il repository e' ancora intenzionalmente organizzato come raccolta di script
+(`[tool.uv] package = false`). Se il numero di entrypoint cresce, si puo'
+valutare un package `src/codex_account_monitor/` con console scripts. Non e'
+necessario per il funzionamento attuale.
 
-Idea:
+### Scheduling
 
-- dopo ogni ping, leggere il prossimo `reset_at` della quota settimanale
-- programmare il ping successivo a `reset_at + 30s`
-
-Vantaggi:
-
-- il run cade subito dopo il reset
-- il report riflette sempre un ciclo pulito
-
-Tradeoff:
-
-- richiede un helper che aggiorni lo scheduling in modo programmatico
-- `cron` da solo non è il tool ideale per questo
-
-### 3. Cron vs systemd
-
-Per i job fissi, `cron` va bene.
-
-Per il listener Telegram, `systemd --user` e' la strada pulita: mantiene un solo processo in ascolto, fa restart automatico e centralizza i log in journald.
-
-Per i job dinamici, `systemd` è più adatto perché:
-
-- gestisce meglio uno scheduling one-shot programmato a runtime
-- ha logging più solido
-- dà più controllo sull'ambiente di esecuzione
-
-Conclusione pratica:
-
-- tenere `cron` per i ping fissi
-- valutare `systemd-run` o un timer user-level per il ping dinamico
-
-## Decisione rimandata
-
-Per ora lascio attivi solo i ping delle `08:00` e `18:00`.
-Quando serve, si può aggiungere:
-
-- il ping delle `13:00`
-- il trigger dinamico dopo il reset settimanale
+I timer correnti coprono sia i ping fissi sia il watcher settimanale. Un
+ulteriore ping fisso (per esempio alle `13:00`) resta configurabile tramite
+`install_systemd_ping_timer.py --time ...`, ma non e' parte del default.
 
 ## Note sui costi del ping
 
-Confronto manuale fatto il 2026-05-28 usando `codex exec --json`:
+Confronto manuale storico del 2026-05-28 usando `codex exec --json`:
 
-- comando storico: `10816` input token, `49` output token, `42` reasoning output token
-- comando minimo attuale: `5304` input token, `5` output token, `0` reasoning output token
+- comando storico: `10816` input token, `49` output token, `42` reasoning output token;
+- comando minimo misurato allora: `5304` input token, `5` output token, `0` reasoning output token.
 
-Il vecchio output testuale `tokens used` non e' direttamente confrontabile con il breakdown JSON, perche' non espone input/cached/reasoning separati.
+Questi numeri sono una misura storica e non vanno considerati rappresentativi
+dei modelli o del backend attuali. Il vecchio output testuale `tokens used`
+non era inoltre direttamente confrontabile con il breakdown JSON.
