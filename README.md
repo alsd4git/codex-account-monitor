@@ -380,9 +380,10 @@ quando deve usare una forma alternativa o incontra una forma sconosciuta.
 
 Struttura principale:
 
-- `codex_ping_report.py`: entrypoint CLI, cron e listener Telegram.
+- `codex_ping_report.py`: entrypoint CLI e orchestrazione dei report Codex.
+- `telegram_bot.py`: registry comandi, routing, autorizzazione e listener Telegram.
 - `codex_status.py`: RPC `codex app-server`, auth state, rate limits e reset manuali.
-- `telegram_client.py`: client stdlib per Telegram Bot API.
+- `telegram_client.py`: adapter di trasporto verso Telegram Bot API.
 - `report_format.py`: formatter dei report minimal/full.
 - `codex_weekly_watch.py`: watcher opzionale del reset settimanale.
 - `install_systemd_weekly_watch.py`: installer del relativo timer `systemd --user`.
@@ -390,7 +391,7 @@ Struttura principale:
 Check rapidi:
 
 ```bash
-python3 -m py_compile codex_ping_report.py codex_status.py telegram_client.py report_format.py test_codex_ping.py test_weekly_watch.py install_cron.py install_systemd_ping_timer.py install_systemd_user.py install_codex_remote_control_systemd_user.py install_systemd_weekly_watch.py codex_weekly_watch.py
+python3 -m py_compile codex_ping_report.py codex_status.py telegram_bot.py telegram_client.py report_format.py test_codex_ping.py test_telegram_bot.py test_weekly_watch.py install_cron.py install_systemd_ping_timer.py install_systemd_user.py install_codex_remote_control_systemd_user.py install_systemd_weekly_watch.py codex_weekly_watch.py
 python3 -m unittest -v
 uv run codex_ping_report.py --status-only --dry-run
 ```
