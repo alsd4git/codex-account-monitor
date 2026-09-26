@@ -42,13 +42,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib import error
 
-from telegram_bot_core import (
-    TelegramAccessPolicy,
-    TelegramConfigurationError,
-    parse_telegram_command,
-)
-
 import report_format as report_formatter
+import telegram_bot
 import telegram_client
 from codex_status import (
     CodexAccountSnapshot,
@@ -73,15 +68,14 @@ DEFAULT_WEEKLY_WARN_PERCENT = 95.0
 DEFAULT_RESET_CREDIT_WARN_DAYS = 7.0
 DEFAULT_LOG_RETENTION_DAYS = 14
 DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
-DEFAULT_TELEGRAM_POLL_TIMEOUT = 30
 CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
 CODEX_PING_BOT_SERVICE = "codex-ping-bot.service"
 CODEX_PING_TIMER = "codex-ping.timer"
-LISTENER_LOCK_BASENAME = "codex-ping-bot"
 PING_LOCK_BASENAME = "codex-ping-execution"
 FAILURE_STATE_FILENAME = "scheduled-failures.json"
 
 
+<<<<<<< HEAD
 @dataclass(frozen=True)
 class TelegramCommandSpec:
     name: str
@@ -122,6 +116,8 @@ class ListenerAlreadyRunningError(RuntimeError):
     """Raised when another listener process holds the Telegram update lock."""
 
 
+=======
+>>>>>>> 2d3cbf2 (refactor(telegram): delegate bot orchestration to adapter module)
 class PingAlreadyRunningError(RuntimeError):
     """Raised when another process is currently executing the Codex ping."""
 
@@ -232,7 +228,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--telegram-poll-timeout",
         type=int,
-        default=int(os.environ.get("TELEGRAM_POLL_TIMEOUT", DEFAULT_TELEGRAM_POLL_TIMEOUT)),
+        default=int(
+            os.environ.get(
+                "TELEGRAM_POLL_TIMEOUT",
+                telegram_bot.DEFAULT_TELEGRAM_POLL_TIMEOUT,
+            )
+        ),
         help="Telegram getUpdates long-poll timeout in seconds. Default: %(default)s",
     )
     parser.add_argument(
@@ -871,6 +872,7 @@ def build_credits_summary(args: argparse.Namespace, full: bool = False) -> str:
     return "\n".join(lines)
 
 
+<<<<<<< HEAD
 def is_expected_poll_timeout(exc: Exception) -> bool:
     message = str(exc).lower()
     return isinstance(exc, TimeoutError) or "timed out" in message or "timeout" in message
@@ -909,6 +911,8 @@ def sync_telegram_commands(token: str) -> None:
     telegram_client.set_commands(token, list(TELEGRAM_COMMANDS))
 
 
+=======
+>>>>>>> 2d3cbf2 (refactor(telegram): delegate bot orchestration to adapter module)
 def make_log_path() -> Path:
     file_descriptor, filename = tempfile.mkstemp(prefix="codex_ping-", suffix=".log")
     os.close(file_descriptor)
@@ -924,10 +928,6 @@ def lock_path(lock_basename: str) -> Path:
     return runtime_dir / f"{lock_basename}-{os.getuid()}.lock"
 
 
-def listener_lock_path() -> Path:
-    return lock_path(LISTENER_LOCK_BASENAME)
-
-
 def acquire_lock(lock_basename: str, error_type: type[RuntimeError]) -> tuple[int, Path]:
     path = lock_path(lock_basename)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -940,10 +940,6 @@ def acquire_lock(lock_basename: str, error_type: type[RuntimeError]) -> tuple[in
     os.ftruncate(descriptor, 0)
     os.write(descriptor, f"{os.getpid()}\n".encode())
     return descriptor, path
-
-
-def acquire_listener_lock() -> tuple[int, Path]:
-    return acquire_lock(LISTENER_LOCK_BASENAME, ListenerAlreadyRunningError)
 
 
 def acquire_ping_lock() -> tuple[int, Path]:
@@ -1043,6 +1039,7 @@ def finalize_log(log_path: Path, keep_log: bool, retention_days: int) -> None:
     cleanup_expired_logs(log_path.parent, retention_days)
 
 
+<<<<<<< HEAD
 def handle_telegram_message(
     args: argparse.Namespace,
     message: Dict[str, Any],
@@ -1195,41 +1192,20 @@ def run_telegram_listener_unlocked(args: argparse.Namespace) -> int:
         "Listening for Telegram commands from "
         f"user ids: {sorted(access_policy.allowed_user_ids)}, "
         f"chat ids: {sorted(access_policy.allowed_chat_ids)}"
+=======
+def telegram_handlers() -> telegram_bot.BotHandlers:
+    return telegram_bot.BotHandlers(
+        build_services_summary=build_services_summary,
+        build_diagnostics_summary=build_diagnostics_summary,
+        build_remote_control_health_summary=build_remote_control_health_summary,
+        restart_remote_control=restart_codex_remote_control_service,
+        build_credits_summary=build_credits_summary,
+        build_full_reset_credits_summary=build_full_reset_credits_summary,
+        run_report=run_report,
+        finalize_log=finalize_log,
+        ping_already_running_error=PingAlreadyRunningError,
+>>>>>>> 2d3cbf2 (refactor(telegram): delegate bot orchestration to adapter module)
     )
-    poll_timeout_errors = 0
-    while True:
-        try:
-            updates = telegram_client.get_updates(
-                args.telegram_token, offset, args.telegram_poll_timeout
-            )
-            poll_timeout_errors = 0
-            for update in updates:
-                update_id = update.get("update_id")
-                if isinstance(update_id, int):
-                    offset = update_id + 1
-                message = update.get("message")
-                if isinstance(message, dict):
-                    handle_telegram_message(args, message, access_policy)
-        except KeyboardInterrupt:
-            print("Telegram listener stopped.")
-            return 0
-        except Exception as exc:  # pragma: no cover - long-running operational path
-            if is_expected_poll_timeout(exc):
-                poll_timeout_errors += 1
-                if poll_timeout_errors == 1 or poll_timeout_errors % 20 == 0:
-                    print(
-                        f"Telegram listener timeout while polling updates "
-                        f"(suppressed count: {poll_timeout_errors})",
-                        file=sys.stderr,
-                    )
-                time.sleep(5)
-                if args.listen_once:
-                    return 0
-                continue
-            print(f"Telegram listener error: {exc}", file=sys.stderr)
-            time.sleep(5)
-        if args.listen_once:
-            return 0
 
 
 def main() -> int:
@@ -1238,14 +1214,14 @@ def main() -> int:
     cleanup_expired_logs(Path(tempfile.gettempdir()), args.log_retention_days)
     if args.sync_telegram_commands:
         try:
-            sync_telegram_commands(args.telegram_token)
+            telegram_bot.sync_telegram_commands(args.telegram_token)
         except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
             print(f"Telegram command sync failed: {exc}", file=sys.stderr)
             return 1
         print("Telegram command menu registered successfully")
         return 0
     if args.listen:
-        return run_telegram_listener(args)
+        return telegram_bot.run_telegram_listener(args, telegram_handlers())
 
     telegram_enabled = bool(args.telegram_token and args.telegram_chat_id)
     try:
