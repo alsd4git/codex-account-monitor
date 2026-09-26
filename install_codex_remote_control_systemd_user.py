@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import systemd_utils
+
 SERVICE_NAME = "codex-remote-control.service"
 
 
@@ -31,9 +33,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def service_dir() -> Path:
-    return Path.home() / ".config" / "systemd" / "user"
-
+service_dir = systemd_utils.service_dir
+run_systemctl = systemd_utils.run_systemctl
 
 def unit_text() -> str:
     return """[Unit]
@@ -57,10 +58,6 @@ WantedBy=default.target
 """
 
 
-def run_systemctl(*args: str) -> None:
-    subprocess.run(["systemctl", "--user", *args], check=True)
-
-
 def main() -> int:
     args = parse_args()
     contents = unit_text()
@@ -69,14 +66,14 @@ def main() -> int:
         return 0
 
     target_dir = service_dir()
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = target_dir / args.service_name
-    target_path.write_text(contents, encoding="utf-8")
-
-    run_systemctl("daemon-reload")
-    run_systemctl("enable", args.service_name)
-    if not args.no_start:
-        run_systemctl("restart", args.service_name)
+    installed = systemd_utils.install_user_units(
+        {args.service_name: contents},
+        args.service_name,
+        args.no_start,
+        target_dir=target_dir,
+        systemctl=run_systemctl,
+    )
+    target_path = installed[args.service_name]
 
     print(f"Installed {target_path}")
     if args.no_start:
