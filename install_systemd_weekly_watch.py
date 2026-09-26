@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import systemd_utils
+
 SERVICE_NAME = "codex-weekly-watch.service"
 TIMER_NAME = "codex-weekly-watch.timer"
 
@@ -24,23 +26,10 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def service_dir() -> Path:
-    return Path.home() / ".config" / "systemd" / "user"
-
-
-def systemd_quote(value: str) -> str:
-    if not value.strip():
-        raise ValueError("systemd argument must not be empty")
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
-    return f'"{escaped}"'
-
-
-def systemd_directory(value: str) -> str:
-    path = Path(value)
-    if not path.is_absolute():
-        raise ValueError("systemd working directory must be absolute")
-    return str(path).replace("\\", "\\\\").replace(" ", "\\x20").replace("%", "%%")
-
+service_dir = systemd_utils.service_dir
+systemd_quote = systemd_utils.systemd_quote
+systemd_directory = systemd_utils.systemd_directory
+run_systemctl = systemd_utils.run_systemctl
 
 def unit_text(
     uv_bin: str, service_name: str, timer_name: str, env_file: str | None
@@ -81,10 +70,6 @@ WantedBy=timers.target
     return service, timer
 
 
-def run_systemctl(*args: str) -> None:
-    subprocess.run(["systemctl", "--user", *args], check=True)
-
-
 def main() -> int:
     args = parse_args()
     service, timer = unit_text(args.uv_bin, args.service_name, args.timer_name, args.env_file)
@@ -92,13 +77,16 @@ def main() -> int:
         print(f"# {args.service_name}\n{service}\n# {args.timer_name}\n{timer}", end="")
         return 0
     target_dir = service_dir()
-    target_dir.mkdir(parents=True, exist_ok=True)
-    (target_dir / args.service_name).write_text(service, encoding="utf-8")
-    (target_dir / args.timer_name).write_text(timer, encoding="utf-8")
-    run_systemctl("daemon-reload")
-    run_systemctl("enable", args.timer_name)
-    if not args.no_start:
-        run_systemctl("restart", args.timer_name)
+    systemd_utils.install_user_units(
+        {
+            args.service_name: service,
+            args.timer_name: timer,
+        },
+        args.timer_name,
+        args.no_start,
+        target_dir=target_dir,
+        systemctl=run_systemctl,
+    )
     print(f"Installed {target_dir / args.service_name}")
     print(f"Installed {target_dir / args.timer_name}")
     print(f"{'Enabled' if args.no_start else 'Started'} {args.timer_name}")
