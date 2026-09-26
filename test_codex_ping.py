@@ -128,6 +128,46 @@ class CodexPingHelpersTest(unittest.TestCase):
         restart.assert_called_once_with()
         send_message.assert_called_once_with("TOKEN", 10, "restarted")
 
+    def test_handle_status_full_routes_to_full_status_report(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(
+            telegram_token="TOKEN",
+            keep_log=False,
+            log_retention_days=14,
+        )
+        message = {"from": {"id": 1}, "chat": {"id": 10}, "text": "/status full"}
+        result = mock.Mock(
+            summary="full status",
+            log_path=Path("status.log"),
+            exit_code=0,
+        )
+
+        with (
+            mock.patch.object(app, "run_report", return_value=result) as run_report,
+            mock.patch.object(telegram_client, "send_report") as send_report,
+            mock.patch.object(app, "finalize_log") as finalize_log,
+        ):
+            app.handle_telegram_message(args, message, policy)
+
+        run_report.assert_called_once_with(args, status_only=True, report_format="full")
+        send_report.assert_called_once_with(
+            "TOKEN", "10", "full status", Path("status.log"), "full"
+        )
+        finalize_log.assert_called_once_with(Path("status.log"), False, 14)
+
+    def test_unknown_command_returns_canonical_help(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+        message = {"from": {"id": 1}, "chat": {"id": 10}, "text": "/doesnotexist"}
+
+        with mock.patch.object(telegram_client, "send_message") as send_message:
+            app.handle_telegram_message(args, message, policy)
+
+        reply = send_message.call_args.args[2]
+        self.assertIn("Comando non riconosciuto.", reply)
+        self.assertIn("/status [full]", reply)
+        self.assertNotIn("/fullstatus", reply)
+
     def test_diagnostics_reports_unit_schedule_and_failure_streak(self) -> None:
         with (
             mock.patch.object(app, "systemd_user_service_status", return_value="✅ service"),
