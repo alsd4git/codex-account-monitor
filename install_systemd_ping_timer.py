@@ -73,6 +73,7 @@ systemd_directory = systemd_utils.systemd_directory
 service_dir = systemd_utils.service_dir
 run_systemctl = systemd_utils.run_systemctl
 
+
 def unit_text(
     uv_bin: str, service_name: str, timer_name: str, times: list[str], env_file: str | None
 ) -> tuple[str, str]:
