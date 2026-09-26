@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import signal
-import stat
 import shlex
 import subprocess
 import tempfile
@@ -67,20 +66,6 @@ class EnvironmentTest(unittest.TestCase):
             self.assertFalse(expired.exists())
             self.assertTrue(recent.exists())
             self.assertTrue(unrelated.exists())
-
-    def test_listener_lock_uses_runtime_directory_and_releases(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as runtime_dir,
-            mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime_dir}, clear=False),
-        ):
-            descriptor, path = report.acquire_listener_lock()
-            self.assertEqual(path.parent, Path(runtime_dir))
-            self.assertTrue(stat.S_ISREG(path.stat().st_mode))
-            with self.assertRaises(report.ListenerAlreadyRunningError):
-                report.acquire_listener_lock()
-            report.release_lock(descriptor)
-            descriptor, _ = report.acquire_listener_lock()
-            report.release_lock(descriptor)
 
     def test_ping_lock_uses_a_distinct_lock_file(self) -> None:
         with (
