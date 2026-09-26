@@ -42,11 +42,16 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib import error
 
-from telegram_bot_core import TelegramAccessPolicy, TelegramConfigurationError
+from telegram_bot_core import (
+    TelegramAccessPolicy,
+    TelegramConfigurationError,
+    parse_telegram_command,
+)
 
 import report_format as report_formatter
 import telegram_client
 from codex_status import (
+    CodexAccountSnapshot,
     add_reset_credits,
     build_account_snapshot,
     call_codex_app_server,
@@ -75,20 +80,42 @@ CODEX_PING_TIMER = "codex-ping.timer"
 LISTENER_LOCK_BASENAME = "codex-ping-bot"
 PING_LOCK_BASENAME = "codex-ping-execution"
 FAILURE_STATE_FILENAME = "scheduled-failures.json"
-TELEGRAM_COMMANDS = (
-    {"command": "start", "description": "Avvia il bot e mostra la guida"},
-    {"command": "status", "description": "Legge login, crediti e limiti"},
-    {"command": "credits", "description": "Legge crediti e reset manuali"},
-    {"command": "ping", "description": "Esegue il ping Codex"},
-    {"command": "services", "description": "Mostra lo stato dei servizi"},
-    {"command": "diagnostics", "description": "Diagnostica timer, bot e servizi"},
-    {"command": "healthremote", "description": "Verifica remote-control e Codex locale"},
-    {"command": "restartremote", "description": "Riavvia Codex remote-control"},
-    {"command": "fullresetcredits", "description": "Mostra tutti i reset manuali"},
-    {"command": "fullstatus", "description": "Invia il report completo"},
-    {"command": "fullping", "description": "Esegue ping e report completo"},
-    {"command": "help", "description": "Mostra la guida ai comandi"},
+
+
+@dataclass(frozen=True)
+class TelegramCommandSpec:
+    name: str
+    description: str
+    usage: str
+
+
+TELEGRAM_COMMAND_SPECS = (
+    TelegramCommandSpec("status", "Legge login, crediti e limiti", "/status [full]"),
+    TelegramCommandSpec("credits", "Legge crediti e reset manuali", "/credits [full]"),
+    TelegramCommandSpec("ping", "Esegue il ping Codex", "/ping [full]"),
+    TelegramCommandSpec("services", "Mostra servizi e diagnostica", "/services [diag]"),
+    TelegramCommandSpec("remote", "Gestisce Codex remote-control", "/remote [status|restart]"),
+    TelegramCommandSpec("help", "Mostra la guida ai comandi", "/help"),
 )
+
+TELEGRAM_COMMANDS = tuple(
+    {"command": spec.name, "description": spec.description} for spec in TELEGRAM_COMMAND_SPECS
+)
+
+TELEGRAM_COMMAND_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "start": ("help", ()),
+    "limits": ("status", ()),
+    "fullstatus": ("status", ("full",)),
+    "crediti": ("credits", ()),
+    "fullresetcredits": ("credits", ("legacy-reset",)),
+    "resetcredits": ("credits", ("legacy-reset",)),
+    "fullping": ("ping", ("full",)),
+    "diagnostics": ("services", ("diag",)),
+    "diagnostica": ("services", ("diag",)),
+    "healthremote": ("remote", ("status",)),
+    "restartremote": ("remote", ("restart",)),
+    "restartcodex": ("remote", ("restart",)),
+}
 
 
 class ListenerAlreadyRunningError(RuntimeError):
@@ -588,9 +615,7 @@ def build_json_report(result: ReportResult) -> Dict[str, Any]:
         },
         "window_observation": {
             "transition": result.window_transition,
-            "before_primary": serialize_window(
-                getattr(result.before_snapshot, "primary", None)
-            ),
+            "before_primary": serialize_window(getattr(result.before_snapshot, "primary", None)),
         },
         "compatibility_warnings": list(snapshot.compatibility_warnings),
         "alerts": result.alerts,
@@ -789,11 +814,16 @@ def build_remote_control_health_summary(args: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
-def build_full_reset_credits_summary(args: argparse.Namespace) -> str:
+def _load_credits_snapshot(args: argparse.Namespace) -> tuple[CodexAccountSnapshot, Optional[str]]:
     codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
     snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
+    return snapshot, binary_warning
+
+
+def build_full_reset_credits_summary(args: argparse.Namespace) -> str:
+    snapshot, binary_warning = _load_credits_snapshot(args)
     if snapshot.auth_problem:
         lines = [f"❌ Codex auth non valida: {snapshot.auth_status_label}"]
     elif snapshot.reset_credits:
@@ -807,31 +837,37 @@ def build_full_reset_credits_summary(args: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
-def build_credits_summary(args: argparse.Namespace) -> str:
-    codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
-    rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
-    snapshot = build_account_snapshot(rpc_payload)
-    snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
+def build_credits_summary(args: argparse.Namespace, full: bool = False) -> str:
+    snapshot, binary_warning = _load_credits_snapshot(args)
     if snapshot.auth_problem:
         return f"❌ Codex auth non valida: {snapshot.auth_status_label}"
 
     lines = [f"🔐 Login: {snapshot.auth_status_label}"]
     if binary_warning:
         lines.append(f"⚠️ {binary_warning}")
-    if snapshot.credits or snapshot.individual_limit:
+    if snapshot.individual_limit:
         lines.append(
             report_formatter.format_credits_with_allowance_minimal(
                 snapshot.credits, snapshot.individual_limit
             )
         )
+        if full:
+            lines.append(f"💳 {report_formatter.format_credits(snapshot.credits)}")
+    elif full or snapshot.credits:
+        lines.append(f"💳 {report_formatter.format_credits(snapshot.credits)}")
     if snapshot.individual_limit:
         lines.append(
             report_formatter.format_individual_limit_reset_minimal(snapshot.individual_limit)
         )
     if snapshot.reset_credits:
-        lines.append(report_formatter.format_reset_credits_minimal(snapshot.reset_credits))
+        if full:
+            lines.append(report_formatter.format_reset_credits(snapshot.reset_credits))
+        else:
+            lines.append(report_formatter.format_reset_credits_minimal(snapshot.reset_credits))
     elif snapshot.reset_credits_error:
         lines.append(f"🔁 Reset manuali: unavailable ({snapshot.reset_credits_error})")
+    elif full:
+        lines.append(report_formatter.format_reset_credits(None))
     return "\n".join(lines)
 
 
@@ -844,9 +880,26 @@ def telegram_help_text() -> str:
     return "\n".join(
         [
             "Comandi disponibili:",
-            *(f"/{item['command']} - {item['description']}" for item in TELEGRAM_COMMANDS),
+            *(f"{spec.usage} - {spec.description}" for spec in TELEGRAM_COMMAND_SPECS),
         ]
     )
+
+
+def telegram_command_usage(command: str) -> str:
+    for spec in TELEGRAM_COMMAND_SPECS:
+        if spec.name == command:
+            return f"Uso: {spec.usage}"
+    return telegram_help_text()
+
+
+def resolve_telegram_command(text: object) -> Optional[tuple[str, tuple[str, ...]]]:
+    parsed = parse_telegram_command(text)
+    if parsed is None:
+        return None
+    target, implied_arguments = TELEGRAM_COMMAND_ALIASES.get(parsed.name, (parsed.name, ()))
+    if parsed.name == "start":
+        return target, implied_arguments
+    return target, implied_arguments + parsed.arguments
 
 
 def sync_telegram_commands(token: str) -> None:
@@ -910,7 +963,9 @@ def run_report(args: argparse.Namespace, status_only: bool, report_format: str) 
     before_error = None
     if not status_only:
         try:
-            before_snapshot = build_account_snapshot(call_codex_app_server(args.rpc_timeout, codex_bin))
+            before_snapshot = build_account_snapshot(
+                call_codex_app_server(args.rpc_timeout, codex_bin)
+            )
         except (OSError, RuntimeError) as exc:
             before_error = str(exc)
     if status_only:
@@ -997,7 +1052,6 @@ def handle_telegram_message(
     sender_id = sender.get("id")
     chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
     chat_id = chat.get("id")
-    text = str(message.get("text") or "").strip()
 
     if not access_policy.allows_user(sender_id):
         print(f"Rejected Telegram message from unauthorized user id: {sender_id}", file=sys.stderr)
@@ -1006,48 +1060,76 @@ def handle_telegram_message(
         print(f"Rejected Telegram message from unauthorized chat id: {chat_id}", file=sys.stderr)
         return
 
-    command = text.split(maxsplit=1)[0].split("@", 1)[0].lower()
-    if command in {"/start", "/help"}:
-        telegram_client.send_message(args.telegram_token, chat_id, telegram_help_text())
-        return
-    if command in {"/restartremote", "/remote", "/restartcodex"}:
-        summary = restart_codex_remote_control_service()
-        telegram_client.send_message(args.telegram_token, chat_id, summary)
-        return
-    if command == "/services":
-        telegram_client.send_message(args.telegram_token, chat_id, build_services_summary())
-        return
-    if command in {"/diagnostics", "/diagnostica"}:
-        telegram_client.send_message(args.telegram_token, chat_id, build_diagnostics_summary())
-        return
-    if command == "/healthremote":
-        telegram_client.send_message(
-            args.telegram_token, chat_id, build_remote_control_health_summary(args)
-        )
-        return
-    if command in {"/credits", "/crediti"}:
-        telegram_client.send_message(args.telegram_token, chat_id, build_credits_summary(args))
-        return
-    if command in {"/fullresetcredits", "/resetcredits"}:
-        telegram_client.send_message(
-            args.telegram_token, chat_id, build_full_reset_credits_summary(args)
-        )
-        return
-
-    commands = {
-        "/status": (True, "minimal"),
-        "/limits": (True, "minimal"),
-        "/ping": (False, "minimal"),
-        "/fullstatus": (True, "full"),
-        "/fullping": (False, "full"),
-    }
-    if command not in commands:
+    resolved = resolve_telegram_command(message.get("text"))
+    if resolved is None:
         telegram_client.send_message(
             args.telegram_token, chat_id, f"Comando non riconosciuto.\n\n{telegram_help_text()}"
         )
         return
 
-    status_only, report_format = commands[command]
+    command, command_args = resolved
+    if command == "help":
+        if command_args:
+            telegram_client.send_message(
+                args.telegram_token, chat_id, telegram_command_usage("help")
+            )
+        else:
+            telegram_client.send_message(args.telegram_token, chat_id, telegram_help_text())
+        return
+
+    if command == "remote":
+        if command_args in ((), ("status",)):
+            telegram_client.send_message(
+                args.telegram_token, chat_id, build_remote_control_health_summary(args)
+            )
+            return
+        if command_args == ("restart",):
+            telegram_client.send_message(
+                args.telegram_token, chat_id, restart_codex_remote_control_service()
+            )
+            return
+        telegram_client.send_message(args.telegram_token, chat_id, telegram_command_usage("remote"))
+        return
+
+    if command == "services":
+        if not command_args:
+            telegram_client.send_message(args.telegram_token, chat_id, build_services_summary())
+            return
+        if command_args == ("diag",):
+            telegram_client.send_message(args.telegram_token, chat_id, build_diagnostics_summary())
+            return
+        telegram_client.send_message(
+            args.telegram_token, chat_id, telegram_command_usage("services")
+        )
+        return
+
+    if command == "credits":
+        if not command_args:
+            summary = build_credits_summary(args)
+        elif command_args == ("full",):
+            summary = build_credits_summary(args, full=True)
+        elif command_args == ("legacy-reset",):
+            summary = build_full_reset_credits_summary(args)
+        else:
+            telegram_client.send_message(
+                args.telegram_token, chat_id, telegram_command_usage("credits")
+            )
+            return
+        telegram_client.send_message(args.telegram_token, chat_id, summary)
+        return
+
+    if command not in {"status", "ping"}:
+        telegram_client.send_message(
+            args.telegram_token, chat_id, f"Comando non riconosciuto.\n\n{telegram_help_text()}"
+        )
+        return
+
+    if command_args not in ((), ("full",)):
+        telegram_client.send_message(args.telegram_token, chat_id, telegram_command_usage(command))
+        return
+
+    status_only = command == "status"
+    report_format = "full" if command_args == ("full",) else "minimal"
     try:
         result = run_report(args, status_only=status_only, report_format=report_format)
     except PingAlreadyRunningError:
@@ -1063,7 +1145,7 @@ def handle_telegram_message(
         finalize_log(result.log_path, args.keep_log, args.log_retention_days)
     if result.exit_code != 0:
         print(
-            f"Telegram command {command} finished with exit code {result.exit_code}",
+            f"Telegram command /{command} finished with exit code {result.exit_code}",
             file=sys.stderr,
         )
 

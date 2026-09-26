@@ -42,14 +42,18 @@ def systemd_directory(value: str) -> str:
     return str(path).replace("\\", "\\\\").replace(" ", "\\x20").replace("%", "%%")
 
 
-def unit_text(uv_bin: str, service_name: str, timer_name: str, env_file: str | None) -> tuple[str, str]:
+def unit_text(
+    uv_bin: str, service_name: str, timer_name: str, env_file: str | None
+) -> tuple[str, str]:
     if not service_name.endswith(".service") or not timer_name.endswith(".timer"):
         raise ValueError("service and timer names must end in .service and .timer")
     project_dir = Path(__file__).resolve().parent
     script_path = project_dir / "codex_weekly_watch.py"
     environment = ""
     if env_file:
-        environment = f"Environment={systemd_quote(f'CODEX_PING_ENV_FILE={Path(env_file).expanduser()}')}\n"
+        environment = (
+            f"Environment={systemd_quote(f'CODEX_PING_ENV_FILE={Path(env_file).expanduser()}')}\n"
+        )
     service = f"""[Unit]
 Description=Codex weekly reset watcher
 After=network-online.target

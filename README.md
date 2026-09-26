@@ -242,18 +242,22 @@ Puoi avviare un listener Telegram con:
 uv run codex_ping_report.py --listen
 ```
 
-Comandi supportati:
+Comandi canonici:
 
-- `/status` legge login, crediti, reset manuali e limiti senza aprire la finestra 5h.
-- `/credits` legge solo crediti e reset manuali.
-- `/ping` esegue il ping reale e apre/aggiorna la finestra 5h.
-- `/services` mostra lo stato dei servizi systemd utente.
-- `/diagnostics` mostra servizi, lingering, prossima/ultima esecuzione e streak errori timer.
-- `/healthremote` verifica processo remote-control e app-server locale, senza restart automatici.
-- `/restartremote` riavvia `codex-remote-control.service` se la macchina sparisce dall'app ChatGPT.
-- `/fullresetcredits` mostra grant e scadenza di tutti i reset manuali.
-- `/fullstatus` e `/fullping` inviano il report completo.
+- `/status [full]` legge login, crediti, reset manuali e limiti senza aprire la finestra 5h.
+- `/credits [full]` legge saldo, allowance individuale e reset manuali; `full` aggiunge il dettaglio completo dei reset.
+- `/ping [full]` esegue il ping reale e apre/aggiorna la finestra 5h.
+- `/services [diag]` mostra i servizi systemd; `diag` aggiunge timer, lingering e streak errori.
+- `/remote [status|restart]` verifica remote-control oppure ne richiede esplicitamente il riavvio.
 - `/help` mostra i comandi.
+
+`/start` resta un alias di `/help`. I vecchi comandi `/limits`, `/fullstatus`,
+`/fullping`, `/crediti`, `/fullresetcredits`, `/resetcredits`,
+`/diagnostics`, `/diagnostica`, `/healthremote`, `/restartremote` e
+`/restartcodex` continuano a funzionare per compatibilita', ma non vengono
+pubblicizzati nel menu Telegram. Il vecchio alias ambiguo `/remote` non riavvia
+piu' il servizio: senza argomenti equivale a `/remote status`; per il riavvio
+usa `/remote restart`.
 
 Registra automaticamente il menu comandi mostrato da Telegram e BotFather:
 
@@ -265,8 +269,6 @@ Il comando usa `TELEGRAM_BOT_TOKEN`, non avvia né il report né il listener ed 
 
 Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi timer e run manuali possono continuare a spedire messaggi. Un lock locale impedisce due listener sullo stesso host; un secondo lock evita `codex exec` concorrenti tra timer, `/ping` e invocazioni manuali. Evita comunque di avviare un webhook o un listener su un secondo host con lo stesso bot.
 Gli invii Telegram usano fino a tre tentativi con backoff breve esclusivamente per errori transitori di rete, rate limit e server 5xx; richieste non valide e problemi di autorizzazione non vengono ritentati.
-Gli alias operativi non pubblicizzati sono `/limits` per `/status`, `/remote` e `/restartcodex` per `/restartremote`, e `/resetcredits` per `/fullresetcredits`.
-
 Per una prova veloce:
 
 ```bash

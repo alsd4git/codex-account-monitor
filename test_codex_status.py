@@ -255,8 +255,9 @@ class CodexStatusTest(unittest.TestCase):
         self.assertIn("rates/custom", [item["method"] for item in sent])
 
     def test_resolve_codex_binary_falls_back_when_configured_path_is_missing(self) -> None:
-        with mock.patch.dict(os.environ, {"CODEX_BIN": "/missing/codex"}, clear=False), mock.patch.object(
-            codex_status.shutil, "which", return_value="/usr/local/bin/codex"
+        with (
+            mock.patch.dict(os.environ, {"CODEX_BIN": "/missing/codex"}, clear=False),
+            mock.patch.object(codex_status.shutil, "which", return_value="/usr/local/bin/codex"),
         ):
             resolved, warning = codex_status.resolve_codex_binary_with_warning("bash")
 
