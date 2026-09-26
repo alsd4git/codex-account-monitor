@@ -30,7 +30,7 @@ chmod 600 .env
 Poi compila dentro `.env`:
 
 ```bash
-CODEX_PING_COMMAND="codex exec --ephemeral --skip-git-repo-check --ignore-user-config --model gpt-5.6-luna -C /tmp -c 'model_reasoning_effort=\"low\"' ping"
+CODEX_PING_COMMAND="codex exec --ephemeral --skip-git-repo-check --ignore-user-config --model gpt-6-luna -C /tmp -c 'model_reasoning_effort=\"low\"' ping"
 TELEGRAM_BOT_TOKEN='...'
 TELEGRAM_CHAT_ID='<chat_id>'
 TELEGRAM_ALLOWED_USER_IDS='[123456789]'
@@ -60,6 +60,11 @@ Se il `PATH` del cron fosse troppo povero, puoi forzare il binario:
 ```bash
 export CODEX_BIN=/path/to/codex
 ```
+
+Se `CODEX_BIN` e' valorizzato ma il file non esiste piu' o non e' eseguibile,
+lo script prova automaticamente a risolvere `codex` dal PATH/login shell e
+segnala nel report quale fallback ha usato. In questo caso aggiorna o rimuovi
+`CODEX_BIN` per evitare l'avviso alle esecuzioni successive.
 
 ## Uso con `uv`
 
@@ -93,6 +98,8 @@ Nota operativa:
 - Senza `--status-only`, il ping reale apre/aggiorna la finestra delle 5h.
 - `--dry-run` evita solo l'invio Telegram; il ping reale viene comunque eseguito se non passi `--status-only`.
 - `CODEX_PING_KEEP_LOG=1` conserva il log temporaneo indicato nel recap; utile quando vuoi verificare stdout/stderr completi.
+- Per i ping reali il log retained include anche una sezione `[telemetry]` con binario risolto, session id e snapshot rate-limit 5h prima/dopo. Il campo `transition` vale `opened`, `changed`, `unchanged`, `disappeared` o `unavailable`.
+- Se il ping riesce ma il backend non restituisce una finestra 5h verificabile nei probe prima/dopo, il report lo segnala esplicitamente; non viene dedotta un'apertura solo dal fatto che `codex exec` abbia risposto `pong`.
 - `CODEX_PING_LOG_RETENTION_DAYS=14` elimina i log temporanei retained piu' vecchi; `0` disabilita la retention.
 - `CODEX_RESET_CREDIT_WARN_DAYS` controlla l'alert quando un reset manuale disponibile e' vicino alla scadenza; usa `0` per disabilitarlo.
 
@@ -129,6 +136,55 @@ systemctl --user list-timers codex-ping.timer
 systemctl --user start codex-ping.service
 journalctl --user -u codex-ping.service -f
 ```
+
+### Watcher reset settimanale opzionale
+
+Se vuoi controllare automaticamente il reset settimanale, puoi installare un
+secondo timer `systemd --user` indipendente dai ping delle 08:00 e 18:00. Il
+watcher interroga ogni cinque minuti `account/rateLimits/read`, memorizza
+l'ultimo reset osservato e rileva sia un avanzamento programmato sia uno
+spostamento significativo della scadenza in anticipo. Riconosce anche un calo
+netto dell'uso weekly. Quando rileva un reset esegue un ping reale e invia il
+normale report Telegram; se il ping fallisce, ritenta al controllo successivo.
+Il file di stato conserva timestamp e codice di esito dell'ultimo tentativo.
+Conserva anche la transizione osservata sulla finestra 5h (`opened`, `changed`,
+`unchanged` o `unavailable`).
+Il primo ciclo
+serve solo a inizializzare lo stato e non consuma una chiamata `codex exec`.
+
+Anteprima senza modificare il sistema:
+
+```bash
+uv run install_systemd_weekly_watch.py --dry-run
+```
+
+Installazione, abilitazione e avvio:
+
+```bash
+uv run install_systemd_weekly_watch.py
+```
+
+Verifica e log:
+
+```bash
+systemctl --user list-timers codex-weekly-watch.timer
+journalctl --user -u codex-weekly-watch.service -f
+```
+
+Per disabilitarlo senza toccare il timer giornaliero:
+
+```bash
+systemctl --user disable --now codex-weekly-watch.timer
+```
+
+Lo stato viene salvato in
+`~/.local/state/codex_ping_report/weekly-reset.json`; il lock runtime impedisce
+esecuzioni concorrenti. `Persistent=true` recupera un controllo perso durante
+un riavvio, mentre `AccuracySec=30s` limita lo slittamento del timer. Il
+watcher rileva il cambio della finestra settimanale, ma l'API non espone un
+acknowledgement separato che garantisca l'apertura della finestra 5h: il ping
+reale viene comunque eseguito e la telemetria pre/post resta disponibile nei
+log retained del report.
 
 ## Cron legacy
 
@@ -326,11 +382,13 @@ Struttura principale:
 - `codex_status.py`: RPC `codex app-server`, auth state, rate limits e reset manuali.
 - `telegram_client.py`: client stdlib per Telegram Bot API.
 - `report_format.py`: formatter dei report minimal/full.
+- `codex_weekly_watch.py`: watcher opzionale del reset settimanale.
+- `install_systemd_weekly_watch.py`: installer del relativo timer `systemd --user`.
 
 Check rapidi:
 
 ```bash
-python3 -m py_compile codex_ping_report.py codex_status.py telegram_client.py report_format.py test_codex_ping.py install_cron.py install_systemd_ping_timer.py install_systemd_user.py install_codex_remote_control_systemd_user.py
+python3 -m py_compile codex_ping_report.py codex_status.py telegram_client.py report_format.py test_codex_ping.py test_weekly_watch.py install_cron.py install_systemd_ping_timer.py install_systemd_user.py install_codex_remote_control_systemd_user.py install_systemd_weekly_watch.py codex_weekly_watch.py
 python3 -m unittest -v
 uv run codex_ping_report.py --status-only --dry-run
 ```

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import unittest
 from datetime import datetime, timedelta
+import tempfile
+from pathlib import Path
 from unittest import mock
 
 import telegram_client
@@ -25,6 +27,42 @@ from report_format import (
 
 
 class CodexPingHelpersTest(unittest.TestCase):
+    def test_primary_window_transition_classifies_open_and_unchanged(self) -> None:
+        before = CodexAccountSnapshot(logged_in=True, requires_openai_auth=False)
+        after = CodexAccountSnapshot(
+            logged_in=True,
+            requires_openai_auth=False,
+            primary=CodexRateWindow("5h", 1, 123, 300),
+        )
+        self.assertEqual(app.primary_window_transition(before, after), "opened")
+        self.assertEqual(app.primary_window_transition(after, after), "unchanged")
+
+    def test_append_ping_observation_records_redacted_window_data(self) -> None:
+        now = datetime.now().astimezone()
+        run = app.CommandRun(
+            "ping", "bash", 0, "pong", "session id: abc-123\n", Path("run.log"), now, now
+        )
+        before = CodexAccountSnapshot(
+            logged_in=True,
+            requires_openai_auth=False,
+            primary=CodexRateWindow("5h", 0, 100, 300),
+        )
+        after = CodexAccountSnapshot(
+            logged_in=True,
+            requires_openai_auth=False,
+            primary=CodexRateWindow("5h", 2, 200, 300),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "run.log"
+            transition = app.append_ping_observation(
+                log_path, "/usr/bin/codex", run, before, after, None
+            )
+            observation = log_path.read_text(encoding="utf-8")
+
+        self.assertEqual(transition, "changed")
+        self.assertIn('"session_id": "abc-123"', observation)
+        self.assertIn('"before_primary"', observation)
+        self.assertNotIn("email", observation)
     def test_telegram_help_uses_the_registered_command_definitions(self) -> None:
         help_text = app.telegram_help_text()
 

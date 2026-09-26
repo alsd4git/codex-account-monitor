@@ -28,6 +28,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import signal
 import shlex
 import stat
@@ -49,13 +50,13 @@ from codex_status import (
     add_reset_credits,
     build_account_snapshot,
     call_codex_app_server,
-    resolve_codex_binary,
+    resolve_codex_binary_with_warning,
 )
 
 APP_NAME = "codex_ping_report"
 DEFAULT_COMMAND = (
     "codex exec --ephemeral --skip-git-repo-check --ignore-user-config "
-    "--model gpt-5.6-luna -C /tmp -c 'model_reasoning_effort=\"low\"' ping"
+    "--model gpt-6-luna -C /tmp -c 'model_reasoning_effort=\"low\"' ping"
 )
 DEFAULT_SHELL = "bash"
 DEFAULT_COMMAND_TIMEOUT = 2 * 60 * 60
@@ -128,6 +129,8 @@ class ReportResult:
     run: CommandRun
     snapshot: Any
     alerts: list[str]
+    before_snapshot: Any = None
+    window_transition: str = "unavailable"
 
 
 def parse_args() -> argparse.Namespace:
@@ -349,6 +352,57 @@ def timeout_output_text(value: str | bytes | None) -> str:
     return value or ""
 
 
+def primary_window_transition(before: Any, after: Any) -> str:
+    """Classify the observable 5h window change without guessing backend state."""
+    before_window = getattr(before, "primary", None)
+    after_window = getattr(after, "primary", None)
+    if before_window is None and after_window is None:
+        return "unavailable"
+    if before_window is None:
+        return "opened"
+    if after_window is None:
+        return "disappeared"
+    if before_window.reset_at != after_window.reset_at:
+        return "changed"
+    return "unchanged"
+
+
+def _window_observation(window: Any) -> Optional[Dict[str, Any]]:
+    if window is None:
+        return None
+    return {
+        "label": window.label,
+        "used_percent": window.used_percent,
+        "reset_at": window.reset_at,
+        "window_duration_mins": window.window_duration_mins,
+    }
+
+
+def append_ping_observation(
+    log_path: Path,
+    codex_bin: str,
+    run: CommandRun,
+    before: Any,
+    after: Any,
+    before_error: Optional[str],
+) -> str:
+    """Append redacted before/after usage telemetry to the retained command log."""
+    transition = primary_window_transition(before, after)
+    session_match = re.search(r"session id:\s*([^\s]+)", run.stderr, flags=re.IGNORECASE)
+    observation = {
+        "resolved_codex_binary": codex_bin,
+        "session_id": session_match.group(1) if session_match else None,
+        "before_probe_error": before_error,
+        "before_primary": _window_observation(getattr(before, "primary", None)),
+        "after_primary": _window_observation(getattr(after, "primary", None)),
+        "transition": transition,
+    }
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write("\n[telemetry]\n")
+        handle.write(json.dumps(observation, ensure_ascii=True, sort_keys=True) + "\n")
+    return transition
+
+
 def run_command(command: str, shell: str, timeout: int, log_path: Path) -> CommandRun:
     started_at = datetime.now().astimezone()
     shell_command = [shell, "-lc", command]
@@ -532,6 +586,12 @@ def build_json_report(result: ReportResult) -> Dict[str, Any]:
             "primary": serialize_window(snapshot.primary),
             "secondary": serialize_window(snapshot.secondary),
         },
+        "window_observation": {
+            "transition": result.window_transition,
+            "before_primary": serialize_window(
+                getattr(result.before_snapshot, "primary", None)
+            ),
+        },
         "compatibility_warnings": list(snapshot.compatibility_warnings),
         "alerts": result.alerts,
         "summary": result.summary,
@@ -708,7 +768,9 @@ def build_diagnostics_summary() -> str:
 def build_remote_control_health_summary(args: argparse.Namespace) -> str:
     lines = ["🩺 Remote-control", systemd_user_service_status(CODEX_REMOTE_CONTROL_SERVICE)]
     try:
-        codex_bin = resolve_codex_binary(args.shell)
+        codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
+        if binary_warning:
+            lines.append(f"⚠️ {binary_warning}")
         snapshot = build_account_snapshot(call_codex_app_server(args.rpc_timeout, codex_bin))
     except (OSError, RuntimeError) as exc:
         lines.append(f"❌ Codex app-server locale: {exc}")
@@ -728,21 +790,25 @@ def build_remote_control_health_summary(args: argparse.Namespace) -> str:
 
 
 def build_full_reset_credits_summary(args: argparse.Namespace) -> str:
-    codex_bin = resolve_codex_binary(args.shell)
+    codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
     snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
     if snapshot.auth_problem:
-        return f"❌ Codex auth non valida: {snapshot.auth_status_label}"
-    if snapshot.reset_credits:
-        return report_formatter.format_reset_credits(snapshot.reset_credits)
-    if snapshot.reset_credits_error:
-        return f"Reset manuali: unavailable ({snapshot.reset_credits_error})"
-    return "Reset manuali: unavailable"
+        lines = [f"❌ Codex auth non valida: {snapshot.auth_status_label}"]
+    elif snapshot.reset_credits:
+        lines = [report_formatter.format_reset_credits(snapshot.reset_credits)]
+    elif snapshot.reset_credits_error:
+        lines = [f"Reset manuali: unavailable ({snapshot.reset_credits_error})"]
+    else:
+        lines = ["Reset manuali: unavailable"]
+    if binary_warning:
+        lines.insert(0, f"⚠️ {binary_warning}")
+    return "\n".join(lines)
 
 
 def build_credits_summary(args: argparse.Namespace) -> str:
-    codex_bin = resolve_codex_binary(args.shell)
+    codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
     snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
@@ -750,6 +816,8 @@ def build_credits_summary(args: argparse.Namespace) -> str:
         return f"❌ Codex auth non valida: {snapshot.auth_status_label}"
 
     lines = [f"🔐 Login: {snapshot.auth_status_label}"]
+    if binary_warning:
+        lines.append(f"⚠️ {binary_warning}")
     if snapshot.credits or snapshot.individual_limit:
         lines.append(
             report_formatter.format_credits_with_allowance_minimal(
@@ -837,7 +905,14 @@ def release_lock(descriptor: int) -> None:
 
 
 def run_report(args: argparse.Namespace, status_only: bool, report_format: str) -> ReportResult:
-    codex_bin = resolve_codex_binary(args.shell)
+    codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
+    before_snapshot = None
+    before_error = None
+    if not status_only:
+        try:
+            before_snapshot = build_account_snapshot(call_codex_app_server(args.rpc_timeout, codex_bin))
+        except (OSError, RuntimeError) as exc:
+            before_error = str(exc)
     if status_only:
         log_path = make_log_path()
         run = status_only_run(log_path)
@@ -851,15 +926,35 @@ def run_report(args: argparse.Namespace, status_only: bool, report_format: str) 
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
     snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
+    window_transition = "unavailable"
+    if not status_only:
+        window_transition = append_ping_observation(
+            log_path, codex_bin, run, before_snapshot, snapshot, before_error
+        )
     alerts = report_formatter.build_alerts(
         snapshot,
         args.primary_warn_percent,
         args.weekly_warn_percent,
         args.reset_credit_warn_days,
     )
+    if binary_warning:
+        alerts.insert(0, binary_warning)
+    if not status_only and window_transition == "unavailable" and not snapshot.rate_error:
+        alerts.append(
+            "5h window opening could not be confirmed from the before/after rate-limit probes."
+        )
     summary = report_formatter.build_summary(run, snapshot, report_format, alerts)
     exit_code = 0 if run.returncode == 0 else run.returncode
-    return ReportResult(summary, log_path, exit_code, run, snapshot, alerts)
+    return ReportResult(
+        summary,
+        log_path,
+        exit_code,
+        run,
+        snapshot,
+        alerts,
+        before_snapshot,
+        window_transition,
+    )
 
 
 def cleanup_log(log_path: Path, keep_log: bool) -> None:
