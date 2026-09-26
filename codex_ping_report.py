@@ -772,7 +772,7 @@ def build_remote_control_health_summary(args: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
-def _load_credits_snapshot(args: argparse.Namespace) -> tuple[CodexAccountSnapshot, Optional[str]]:
+def _load_credits_snapshot(args: argparse.Namespace) -> tuple[CodexAccountSnapshot, str | None]:
     codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)
