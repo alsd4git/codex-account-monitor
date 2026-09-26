@@ -1,10 +1,10 @@
-"""Small stdlib Telegram Bot API client."""
+"""Telegram transport adapter built on the shared telegram-bot-core package."""
 
 from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 from urllib import error
 
 from telegram_bot_core import TelegramBotApi, parse_telegram_ids, split_telegram_message
@@ -37,18 +37,18 @@ def retry_delivery(operation: Any) -> Any:
             time.sleep(DELIVERY_RETRY_DELAYS[attempt])
 
 
-def post_json(token: str, method: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+def post_json(token: str, method: str, payload: dict[str, Any]) -> dict[str, Any]:
     return TelegramBotApi(token).call(method, payload)
 
 
-def set_commands(token: str, commands: list[Dict[str, str]]) -> Dict[str, Any]:
+def set_commands(token: str, commands: list[dict[str, str]]) -> dict[str, Any]:
     """Publish the bot command menu through Telegram's official Bot API."""
     return post_json(token, "setMyCommands", {"commands": commands})
 
 
-def send_message(token: str, chat_id: str | int, text: str) -> Dict[str, Any]:
+def send_message(token: str, chat_id: str | int, text: str) -> dict[str, Any]:
     chunks = split_telegram_message(text, limit=MAX_MESSAGE_CHARACTERS) or [text]
-    response: Dict[str, Any] = {}
+    response: dict[str, Any] = {}
     for chunk in chunks:
         response = retry_delivery(
             lambda chunk=chunk: post_json(token, "sendMessage", {"chat_id": chat_id, "text": chunk})
@@ -56,7 +56,7 @@ def send_message(token: str, chat_id: str | int, text: str) -> Dict[str, Any]:
     return response
 
 
-def post_document(token: str, chat_id: str, caption: str, log_path: Path) -> Dict[str, Any]:
+def post_document(token: str, chat_id: str, caption: str, log_path: Path) -> dict[str, Any]:
     size = log_path.stat().st_size
     if size > MAX_DOCUMENT_BYTES:
         raise RuntimeError(
@@ -84,7 +84,7 @@ def send_report(token: str, chat_id: str, summary: str, log_path: Path, report_f
         raise RuntimeError("; ".join(errors))
 
 
-def get_updates(token: str, offset: Optional[int], timeout: int) -> list[Dict[str, Any]]:
+def get_updates(token: str, offset: int | None, timeout: int) -> list[dict[str, Any]]:
     return TelegramBotApi(token, timeout=timeout + 10).get_updates(offset=offset, timeout=timeout)
 
 

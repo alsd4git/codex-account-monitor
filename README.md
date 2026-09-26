@@ -268,7 +268,7 @@ uv run --locked codex_ping_report.py --sync-telegram-commands
 Il comando usa `TELEGRAM_BOT_TOKEN`, non avvia né il report né il listener ed è idempotente. In alternativa, puoi impostare manualmente gli stessi comandi in BotFather con `/mybots` → *Edit Bot* → *Edit Commands*.
 
 Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi timer e run manuali possono continuare a spedire messaggi. Un lock locale impedisce due listener sullo stesso host; un secondo lock evita `codex exec` concorrenti tra timer, `/ping` e invocazioni manuali. Evita comunque di avviare un webhook o un listener su un secondo host con lo stesso bot.
-Gli invii Telegram usano fino a tre tentativi con backoff breve esclusivamente per errori transitori di rete, rate limit e server 5xx; richieste non valide e problemi di autorizzazione non vengono ritentati.
+Gli invii Telegram usano fino a tre tentativi con backoff breve esclusivamente per errori transitori di rete, rate limit e server 5xx; richieste non valide e problemi di autorizzazione non vengono ritentati. I messaggi oltre il limite Telegram di 4096 caratteri vengono divisi automaticamente senza perdere contenuto.
 Per una prova veloce:
 
 ```bash
@@ -333,7 +333,7 @@ uv run install_codex_remote_control_systemd_user.py
 ```
 
 La unit usa `Restart=on-failure`: se il processo crasha viene riavviato, ma non fa restart periodici. Se la macchina sparisce dall'app ChatGPT mentre il processo risulta ancora vivo, riavvia manualmente il servizio.
-`/healthremote` distingue il processo systemd da una verifica locale dell'app-server; il CLI Codex non espone al momento un probe di raggiungibilita' del canale remote-control, quindi il bot non esegue restart automatici alla cieca.
+`/remote status` distingue il processo systemd da una verifica locale dell'app-server; il vecchio `/healthremote` resta un alias compatibile. Il CLI Codex non espone al momento un probe di raggiungibilita' del canale remote-control, quindi il bot non esegue restart automatici alla cieca.
 
 Comandi utili:
 
@@ -391,6 +391,8 @@ Struttura principale:
 Check rapidi:
 
 ```bash
+uv run ruff format --check .
+uv run ruff check .
 python3 -m py_compile codex_ping_report.py codex_status.py telegram_bot.py telegram_client.py report_format.py test_codex_ping.py test_telegram_bot.py test_weekly_watch.py install_cron.py install_systemd_ping_timer.py install_systemd_user.py install_codex_remote_control_systemd_user.py install_systemd_weekly_watch.py systemd_utils.py codex_weekly_watch.py
 python3 -m unittest -v
 uv run codex_ping_report.py --status-only --dry-run

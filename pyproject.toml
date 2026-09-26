@@ -19,3 +19,23 @@ dev = ["ruff>=0.13,<1"]
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP006", "UP007", "UP035"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+  "codex_ping_report",
+  "codex_status",
+  "codex_weekly_watch",
+  "install_codex_remote_control_systemd_user",
+  "install_cron",
+  "install_systemd_ping_timer",
+  "install_systemd_user",
+  "install_systemd_weekly_watch",
+  "report_format",
+  "systemd_utils",
+  "telegram_bot",
+  "telegram_client",
+]
