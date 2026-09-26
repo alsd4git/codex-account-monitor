@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 from urllib import error, request
 from urllib.parse import urlparse
 
@@ -34,8 +34,8 @@ WINDOW_LABELS_BY_DURATION_MINS = {
 class CodexRateWindow:
     label: str
     used_percent: float
-    reset_at: Optional[int]
-    window_duration_mins: Optional[int] = None
+    reset_at: int | None
+    window_duration_mins: int | None = None
 
     @property
     def remaining_percent(self) -> float:
@@ -44,20 +44,20 @@ class CodexRateWindow:
 
 @dataclass(frozen=True)
 class CodexCredits:
-    has_credits: Optional[bool]
-    unlimited: Optional[bool]
-    balance: Optional[float]
+    has_credits: bool | None
+    unlimited: bool | None
+    balance: float | None
 
 
 @dataclass(frozen=True)
 class CodexIndividualLimit:
-    limit: Optional[float]
-    used: Optional[float]
-    remaining_percent: Optional[float]
-    reset_at: Optional[int]
+    limit: float | None
+    used: float | None
+    remaining_percent: float | None
+    reset_at: int | None
 
     @property
-    def remaining(self) -> Optional[float]:
+    def remaining(self) -> float | None:
         if self.limit is not None and self.used is not None:
             return max(0.0, self.limit - self.used)
         if self.limit is not None and self.remaining_percent is not None:
@@ -67,15 +67,15 @@ class CodexIndividualLimit:
 
 @dataclass(frozen=True)
 class CodexRateLimitResetCredit:
-    status: Optional[str]
-    granted_at: Optional[int]
-    expires_at: Optional[int]
-    title: Optional[str] = None
+    status: str | None
+    granted_at: int | None
+    expires_at: int | None
+    title: str | None = None
 
 
 @dataclass(frozen=True)
 class CodexRateLimitResetCredits:
-    available_count: Optional[int]
+    available_count: int | None
     credits: tuple[CodexRateLimitResetCredit, ...]
 
 
@@ -83,19 +83,19 @@ class CodexRateLimitResetCredits:
 class CodexAccountSnapshot:
     logged_in: bool
     requires_openai_auth: bool
-    auth_mode: Optional[str] = None
-    email: Optional[str] = None
-    plan_type: Optional[str] = None
-    auth_error: Optional[str] = None
-    rate_error: Optional[str] = None
-    primary: Optional[CodexRateWindow] = None
-    secondary: Optional[CodexRateWindow] = None
-    credits: Optional[CodexCredits] = None
-    individual_limit: Optional[CodexIndividualLimit] = None
-    reset_credits: Optional[CodexRateLimitResetCredits] = None
-    reset_credits_error: Optional[str] = None
-    raw_account: Optional[Dict[str, Any]] = None
-    raw_rate_limits: Optional[Dict[str, Any]] = None
+    auth_mode: str | None = None
+    email: str | None = None
+    plan_type: str | None = None
+    auth_error: str | None = None
+    rate_error: str | None = None
+    primary: CodexRateWindow | None = None
+    secondary: CodexRateWindow | None = None
+    credits: CodexCredits | None = None
+    individual_limit: CodexIndividualLimit | None = None
+    reset_credits: CodexRateLimitResetCredits | None = None
+    reset_credits_error: str | None = None
+    raw_account: dict[str, Any] | None = None
+    raw_rate_limits: dict[str, Any] | None = None
     compatibility_warnings: tuple[str, ...] = ()
 
     @property
@@ -140,7 +140,7 @@ def _resolve_codex_binary_from_path(shell: str) -> str:
     )
 
 
-def resolve_codex_binary_with_warning(shell: str) -> tuple[str, Optional[str]]:
+def resolve_codex_binary_with_warning(shell: str) -> tuple[str, str | None]:
     configured = os.environ.get("CODEX_BIN", "").strip()
     if configured:
         configured_path = Path(configured).expanduser()
@@ -165,7 +165,7 @@ def resolve_codex_binary(shell: str) -> str:
     return resolve_codex_binary_with_warning(shell)[0]
 
 
-def build_codex_env(codex_bin: str) -> Dict[str, str]:
+def build_codex_env(codex_bin: str) -> dict[str, str]:
     env = os.environ.copy()
     codex_dir = str(Path(codex_bin).parent)
     env.setdefault("HOME", str(Path.home()))
@@ -183,7 +183,7 @@ def build_codex_env(codex_bin: str) -> Dict[str, str]:
     return env
 
 
-def parse_iso_timestamp(value: Any) -> Optional[int]:
+def parse_iso_timestamp(value: Any) -> int | None:
     if not isinstance(value, str) or not value.strip():
         return None
     normalized = value.strip()
@@ -196,9 +196,9 @@ def parse_iso_timestamp(value: Any) -> Optional[int]:
 
 
 def json_rpc_request(
-    method: str, request_id: Optional[int] = None, params: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
-    payload: Dict[str, Any] = {"method": method}
+    method: str, request_id: int | None = None, params: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"method": method}
     if request_id is not None:
         payload["id"] = request_id
     if params is not None:
@@ -206,7 +206,7 @@ def json_rpc_request(
     return payload
 
 
-def load_codex_auth_tokens() -> Dict[str, str]:
+def load_codex_auth_tokens() -> dict[str, str]:
     auth_path = Path(os.environ.get("CODEX_AUTH_FILE", str(Path.home() / ".codex" / "auth.json")))
     auth = json.loads(auth_path.read_text(encoding="utf-8"))
     tokens = auth.get("tokens")
@@ -221,7 +221,7 @@ def load_codex_auth_tokens() -> Dict[str, str]:
     return {"access_token": access_token, "account_id": account_id}
 
 
-def parse_reset_credits(payload: Dict[str, Any]) -> CodexRateLimitResetCredits:
+def parse_reset_credits(payload: dict[str, Any]) -> CodexRateLimitResetCredits:
     raw_count = payload.get("available_count")
     available_count = None
     if raw_count is not None:
@@ -306,7 +306,7 @@ def validate_reset_credits_endpoint(endpoint: str) -> None:
         )
 
 
-def call_codex_app_server(timeout: int, codex_bin: str) -> Dict[str, Any]:
+def call_codex_app_server(timeout: int, codex_bin: str) -> dict[str, Any]:
     proc_env = build_codex_env(codex_bin)
     proc = subprocess.Popen(
         [codex_bin, "app-server"],
@@ -323,13 +323,13 @@ def call_codex_app_server(timeout: int, codex_bin: str) -> Dict[str, Any]:
         proc.kill()
         raise RuntimeError("Failed to start codex app-server I/O pipes")
 
-    responses: Dict[int, Dict[str, Any]] = {}
-    notifications: list[Dict[str, Any]] = []
+    responses: dict[int, dict[str, Any]] = {}
+    notifications: list[dict[str, Any]] = []
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
-    line_queue: queue.Queue[Optional[tuple[str, str]]] = queue.Queue()
+    line_queue: queue.Queue[tuple[str, str] | None] = queue.Queue()
 
-    def send(message: Dict[str, Any]) -> None:
+    def send(message: dict[str, Any]) -> None:
         proc.stdin.write(json.dumps(message) + "\n")
         proc.stdin.flush()
 
@@ -434,7 +434,7 @@ def call_codex_app_server(timeout: int, codex_bin: str) -> Dict[str, Any]:
     }
 
 
-def parse_rate_window(label: str, payload: Optional[Dict[str, Any]]) -> Optional[CodexRateWindow]:
+def parse_rate_window(label: str, payload: dict[str, Any] | None) -> CodexRateWindow | None:
     if not payload:
         return None
     used = payload.get("usedPercent")
@@ -464,7 +464,7 @@ def parse_rate_window(label: str, payload: Optional[Dict[str, Any]]) -> Optional
     )
 
 
-def parse_credits(payload: Optional[Dict[str, Any]]) -> Optional[CodexCredits]:
+def parse_credits(payload: dict[str, Any] | None) -> CodexCredits | None:
     if not isinstance(payload, dict):
         return None
     raw_balance = payload.get("balance")
@@ -483,11 +483,11 @@ def parse_credits(payload: Optional[Dict[str, Any]]) -> Optional[CodexCredits]:
     )
 
 
-def parse_individual_limit(payload: Optional[Dict[str, Any]]) -> Optional[CodexIndividualLimit]:
+def parse_individual_limit(payload: dict[str, Any] | None) -> CodexIndividualLimit | None:
     if not isinstance(payload, dict):
         return None
 
-    def parse_float(value: Any) -> Optional[float]:
+    def parse_float(value: Any) -> float | None:
         if value is None:
             return None
         try:
@@ -512,7 +512,7 @@ def parse_individual_limit(payload: Optional[Dict[str, Any]]) -> Optional[CodexI
     )
 
 
-def build_account_snapshot(rpc_payload: Dict[str, Any]) -> CodexAccountSnapshot:
+def build_account_snapshot(rpc_payload: dict[str, Any]) -> CodexAccountSnapshot:
     responses = rpc_payload.get("responses", {})
     stdout = rpc_payload.get("stdout", "")
     stderr = rpc_payload.get("stderr", "")
