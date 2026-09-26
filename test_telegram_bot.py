@@ -84,6 +84,52 @@ class TelegramBotTest(unittest.TestCase):
             ("remote", ("restart",)),
         )
         self.assertEqual(telegram_bot.resolve_telegram_command("/start"), ("help", ()))
+        self.assertEqual(
+            telegram_bot.resolve_telegram_command("/start@my_bot deep-link-token"),
+            ("help", ()),
+        )
+
+    def test_start_deep_link_payload_returns_the_help_guide(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+        message = {
+            "from": {"id": 1},
+            "chat": {"id": 10},
+            "text": "/start@my_bot deep-link-token",
+        }
+
+        with mock.patch.object(telegram_client, "send_message") as send_message:
+            telegram_bot.handle_telegram_message(args, message, policy, handlers())
+
+        send_message.assert_called_once_with("TOKEN", 10, telegram_bot.telegram_help_text())
+
+    def test_credits_full_routes_to_complete_credit_summary(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+        message = {"from": {"id": 1}, "chat": {"id": 10}, "text": "/credits full"}
+        bot_handlers = handlers()
+
+        with mock.patch.object(telegram_client, "send_message") as send_message:
+            telegram_bot.handle_telegram_message(args, message, policy, bot_handlers)
+
+        bot_handlers.build_credits_summary.assert_called_once_with(args, full=True)
+        bot_handlers.build_full_reset_credits_summary.assert_not_called()
+        send_message.assert_called_once_with("TOKEN", 10, "credits")
+
+    def test_legacy_reset_credit_aliases_keep_their_existing_summary(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+        bot_handlers = handlers()
+
+        for command in ("/fullresetcredits", "/resetcredits"):
+            message = {"from": {"id": 1}, "chat": {"id": 10}, "text": command}
+            with mock.patch.object(telegram_client, "send_message") as send_message:
+                telegram_bot.handle_telegram_message(args, message, policy, bot_handlers)
+
+            bot_handlers.build_full_reset_credits_summary.assert_called_with(args)
+            send_message.assert_called_once_with("TOKEN", 10, "full credits")
+
+        self.assertEqual(bot_handlers.build_full_reset_credits_summary.call_count, 2)
 
     def test_plain_remote_is_read_only_status(self) -> None:
         self.assertEqual(

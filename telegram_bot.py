@@ -48,8 +48,8 @@ TELEGRAM_COMMAND_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
     "limits": ("status", ()),
     "fullstatus": ("status", ("full",)),
     "crediti": ("credits", ()),
-    "fullresetcredits": ("credits", ("full",)),
-    "resetcredits": ("credits", ("full",)),
+    "fullresetcredits": ("credits", ("legacy-reset",)),
+    "resetcredits": ("credits", ("legacy-reset",)),
     "fullping": ("ping", ("full",)),
     "diagnostics": ("services", ("diag",)),
     "diagnostica": ("services", ("diag",)),
@@ -69,7 +69,7 @@ class BotHandlers:
     build_diagnostics_summary: Callable[[], str]
     build_remote_control_health_summary: Callable[[Any], str]
     restart_remote_control: Callable[[], str]
-    build_credits_summary: Callable[[Any], str]
+    build_credits_summary: Callable[..., str]
     build_full_reset_credits_summary: Callable[[Any], str]
     run_report: Callable[..., Any]
     finalize_log: Callable[[Path, bool, int], None]
@@ -97,6 +97,8 @@ def resolve_telegram_command(text: object) -> Optional[tuple[str, tuple[str, ...
     if parsed is None:
         return None
     target, implied_arguments = TELEGRAM_COMMAND_ALIASES.get(parsed.name, (parsed.name, ()))
+    if parsed.name == "start":
+        return target, implied_arguments
     return target, implied_arguments + parsed.arguments
 
 
@@ -162,6 +164,8 @@ def handle_telegram_message(
         if not command_args:
             summary = handlers.build_credits_summary(args)
         elif command_args == ("full",):
+            summary = handlers.build_credits_summary(args, full=True)
+        elif command_args == ("legacy-reset",):
             summary = handlers.build_full_reset_credits_summary(args)
         else:
             summary = telegram_command_usage("credits")
