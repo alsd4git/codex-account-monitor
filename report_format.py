@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+
 from codex_status import (
     CodexAccountSnapshot,
     CodexCredits,
