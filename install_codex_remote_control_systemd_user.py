@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+
 import systemd_utils
 
 SERVICE_NAME = "codex-remote-control.service"
