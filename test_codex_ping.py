@@ -10,6 +10,7 @@ from unittest import mock
 
 import telegram_client
 import codex_ping_report as app
+from telegram_bot_core import TelegramAccessPolicy
 from codex_status import (
     CodexAccountSnapshot,
     CodexCredits,
@@ -66,14 +67,66 @@ class CodexPingHelpersTest(unittest.TestCase):
     def test_telegram_help_uses_the_registered_command_definitions(self) -> None:
         help_text = app.telegram_help_text()
 
-        self.assertIn("/start - Avvia il bot e mostra la guida", help_text)
-        self.assertIn("/fullping - Esegue ping e report completo", help_text)
+        self.assertIn("/status [full] - Legge login, crediti e limiti", help_text)
+        self.assertIn("/remote [status|restart] - Gestisce Codex remote-control", help_text)
+        self.assertNotIn("/fullping", help_text)
+        self.assertNotIn("/restartremote", help_text)
 
     def test_sync_telegram_commands_uses_canonical_definitions(self) -> None:
         with mock.patch.object(telegram_client, "set_commands") as set_commands:
             app.sync_telegram_commands("TOKEN")
 
         set_commands.assert_called_once_with("TOKEN", list(app.TELEGRAM_COMMANDS))
+
+    def test_command_registry_only_publishes_canonical_commands(self) -> None:
+        self.assertEqual(
+            [item["command"] for item in app.TELEGRAM_COMMANDS],
+            ["status", "credits", "ping", "services", "remote", "help"],
+        )
+
+    def test_resolve_telegram_command_supports_arguments_suffixes_and_legacy_aliases(self) -> None:
+        self.assertEqual(
+            app.resolve_telegram_command("/status@my_bot full"),
+            ("status", ("full",)),
+        )
+        self.assertEqual(
+            app.resolve_telegram_command("/fullstatus"),
+            ("status", ("full",)),
+        )
+        self.assertEqual(
+            app.resolve_telegram_command("/restartremote"),
+            ("remote", ("restart",)),
+        )
+        self.assertEqual(app.resolve_telegram_command("/start"), ("help", ()))
+
+    def test_plain_remote_is_read_only_status(self) -> None:
+        self.assertEqual(app.resolve_telegram_command("/remote"), ("remote", ()))
+
+    def test_handle_telegram_message_rejects_unauthorized_user_before_routing(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+        message = {"from": {"id": 2}, "chat": {"id": 10}, "text": "/status"}
+
+        with mock.patch.object(telegram_client, "send_message") as send_message:
+            app.handle_telegram_message(args, message, policy)
+
+        send_message.assert_not_called()
+
+    def test_handle_remote_restart_routes_to_explicit_restart_action(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+        message = {"from": {"id": 1}, "chat": {"id": 10}, "text": "/remote restart"}
+
+        with (
+            mock.patch.object(
+                app, "restart_codex_remote_control_service", return_value="restarted"
+            ) as restart,
+            mock.patch.object(telegram_client, "send_message") as send_message,
+        ):
+            app.handle_telegram_message(args, message, policy)
+
+        restart.assert_called_once_with()
+        send_message.assert_called_once_with("TOKEN", 10, "restarted")
 
     def test_diagnostics_reports_unit_schedule_and_failure_streak(self) -> None:
         with (
