@@ -16,7 +16,11 @@ from typing import Any
 
 import codex_ping_report as report
 import telegram_client
-from codex_status import build_account_snapshot, call_codex_app_server, resolve_codex_binary_with_warning
+from codex_status import (
+    build_account_snapshot,
+    call_codex_app_server,
+    resolve_codex_binary_with_warning,
+)
 
 APP_NAME = "codex_ping_report"
 WATCH_LOCK_NAME = "codex-weekly-watch"
@@ -33,7 +37,9 @@ def default_state_file() -> Path:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shell", default=os.environ.get("CODEX_PING_SHELL", "bash"))
-    parser.add_argument("--command", default=os.environ.get("CODEX_PING_COMMAND", report.DEFAULT_COMMAND))
+    parser.add_argument(
+        "--command", default=os.environ.get("CODEX_PING_COMMAND", report.DEFAULT_COMMAND)
+    )
     parser.add_argument(
         "--command-timeout",
         type=int,
@@ -47,15 +53,25 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--reset-credits-timeout",
         type=int,
-        default=int(os.environ.get("CODEX_RESET_CREDITS_TIMEOUT", report.DEFAULT_RESET_CREDITS_TIMEOUT)),
+        default=int(
+            os.environ.get("CODEX_RESET_CREDITS_TIMEOUT", report.DEFAULT_RESET_CREDITS_TIMEOUT)
+        ),
     )
     parser.add_argument(
         "--state-file",
         type=Path,
-        default=Path(os.environ.get("CODEX_WEEKLY_WATCH_STATE", str(default_state_file()))).expanduser(),
+        default=Path(
+            os.environ.get("CODEX_WEEKLY_WATCH_STATE", str(default_state_file()))
+        ).expanduser(),
     )
-    parser.add_argument("--dry-run", action="store_true", help="Inspect without changing state or sending a ping.")
-    parser.add_argument("--keep-log", action="store_true", default=report.parse_env_bool(os.environ.get("CODEX_PING_KEEP_LOG", "")))
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Inspect without changing state or sending a ping."
+    )
+    parser.add_argument(
+        "--keep-log",
+        action="store_true",
+        default=report.parse_env_bool(os.environ.get("CODEX_PING_KEEP_LOG", "")),
+    )
     parser.add_argument(
         "--log-retention-days",
         type=report.non_negative_int,
@@ -162,9 +178,15 @@ def ping_args(args: argparse.Namespace, codex_bin: str) -> argparse.Namespace:
         log_retention_days=args.log_retention_days,
         telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN", ""),
         telegram_chat_id=args.telegram_chat_id,
-        primary_warn_percent=float(os.environ.get("CODEX_PRIMARY_WARN_PERCENT", report.DEFAULT_PRIMARY_WARN_PERCENT)),
-        weekly_warn_percent=float(os.environ.get("CODEX_WEEKLY_WARN_PERCENT", report.DEFAULT_WEEKLY_WARN_PERCENT)),
-        reset_credit_warn_days=float(os.environ.get("CODEX_RESET_CREDIT_WARN_DAYS", report.DEFAULT_RESET_CREDIT_WARN_DAYS)),
+        primary_warn_percent=float(
+            os.environ.get("CODEX_PRIMARY_WARN_PERCENT", report.DEFAULT_PRIMARY_WARN_PERCENT)
+        ),
+        weekly_warn_percent=float(
+            os.environ.get("CODEX_WEEKLY_WARN_PERCENT", report.DEFAULT_WEEKLY_WARN_PERCENT)
+        ),
+        reset_credit_warn_days=float(
+            os.environ.get("CODEX_RESET_CREDIT_WARN_DAYS", report.DEFAULT_RESET_CREDIT_WARN_DAYS)
+        ),
         codex_bin=codex_bin,
     )
 
@@ -180,7 +202,9 @@ def run_once(args: argparse.Namespace) -> int:
         current_used_percent = weekly_used_percent(snapshot)
         now = int(time.time())
         state = load_state(args.state_file)
-        previous_reset_at = state.get("last_reset_at") if isinstance(state.get("last_reset_at"), int) else None
+        previous_reset_at = (
+            state.get("last_reset_at") if isinstance(state.get("last_reset_at"), int) else None
+        )
         previous_used_percent = state.get("last_weekly_used_percent")
         if not isinstance(previous_used_percent, (int, float)):
             previous_used_percent = None
