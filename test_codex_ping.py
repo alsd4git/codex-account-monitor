@@ -107,9 +107,26 @@ class CodexPingHelpersTest(unittest.TestCase):
             ("remote", ("restart",)),
         )
         self.assertEqual(app.resolve_telegram_command("/start"), ("help", ()))
+        self.assertEqual(
+            app.resolve_telegram_command("/start@my_bot deep-link-token"), ("help", ())
+        )
 
     def test_plain_remote_is_read_only_status(self) -> None:
         self.assertEqual(app.resolve_telegram_command("/remote"), ("remote", ()))
+
+    def test_start_deep_link_payload_still_returns_the_help_guide(self) -> None:
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+        message = {
+            "from": {"id": 1},
+            "chat": {"id": 10},
+            "text": "/start@my_bot deep-link-token",
+        }
+
+        with mock.patch.object(telegram_client, "send_message") as send_message:
+            app.handle_telegram_message(args, message, policy)
+
+        send_message.assert_called_once_with("TOKEN", 10, app.telegram_help_text())
 
     def test_handle_telegram_message_rejects_unauthorized_user_before_routing(self) -> None:
         policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))

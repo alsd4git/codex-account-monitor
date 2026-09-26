@@ -897,6 +897,8 @@ def resolve_telegram_command(text: object) -> Optional[tuple[str, tuple[str, ...
     if parsed is None:
         return None
     target, implied_arguments = TELEGRAM_COMMAND_ALIASES.get(parsed.name, (parsed.name, ()))
+    if parsed.name == "start":
+        return target, implied_arguments
     return target, implied_arguments + parsed.arguments
 
 
