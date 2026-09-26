@@ -75,49 +75,6 @@ PING_LOCK_BASENAME = "codex-ping-execution"
 FAILURE_STATE_FILENAME = "scheduled-failures.json"
 
 
-<<<<<<< HEAD
-@dataclass(frozen=True)
-class TelegramCommandSpec:
-    name: str
-    description: str
-    usage: str
-
-
-TELEGRAM_COMMAND_SPECS = (
-    TelegramCommandSpec("status", "Legge login, crediti e limiti", "/status [full]"),
-    TelegramCommandSpec("credits", "Legge crediti e reset manuali", "/credits [full]"),
-    TelegramCommandSpec("ping", "Esegue il ping Codex", "/ping [full]"),
-    TelegramCommandSpec("services", "Mostra servizi e diagnostica", "/services [diag]"),
-    TelegramCommandSpec("remote", "Gestisce Codex remote-control", "/remote [status|restart]"),
-    TelegramCommandSpec("help", "Mostra la guida ai comandi", "/help"),
-)
-
-TELEGRAM_COMMANDS = tuple(
-    {"command": spec.name, "description": spec.description} for spec in TELEGRAM_COMMAND_SPECS
-)
-
-TELEGRAM_COMMAND_ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "start": ("help", ()),
-    "limits": ("status", ()),
-    "fullstatus": ("status", ("full",)),
-    "crediti": ("credits", ()),
-    "fullresetcredits": ("credits", ("legacy-reset",)),
-    "resetcredits": ("credits", ("legacy-reset",)),
-    "fullping": ("ping", ("full",)),
-    "diagnostics": ("services", ("diag",)),
-    "diagnostica": ("services", ("diag",)),
-    "healthremote": ("remote", ("status",)),
-    "restartremote": ("remote", ("restart",)),
-    "restartcodex": ("remote", ("restart",)),
-}
-
-
-class ListenerAlreadyRunningError(RuntimeError):
-    """Raised when another listener process holds the Telegram update lock."""
-
-
-=======
->>>>>>> 2d3cbf2 (refactor(telegram): delegate bot orchestration to adapter module)
 class PingAlreadyRunningError(RuntimeError):
     """Raised when another process is currently executing the Codex ping."""
 
@@ -872,47 +829,6 @@ def build_credits_summary(args: argparse.Namespace, full: bool = False) -> str:
     return "\n".join(lines)
 
 
-<<<<<<< HEAD
-def is_expected_poll_timeout(exc: Exception) -> bool:
-    message = str(exc).lower()
-    return isinstance(exc, TimeoutError) or "timed out" in message or "timeout" in message
-
-
-def telegram_help_text() -> str:
-    return "\n".join(
-        [
-            "Comandi disponibili:",
-            *(f"{spec.usage} - {spec.description}" for spec in TELEGRAM_COMMAND_SPECS),
-        ]
-    )
-
-
-def telegram_command_usage(command: str) -> str:
-    for spec in TELEGRAM_COMMAND_SPECS:
-        if spec.name == command:
-            return f"Uso: {spec.usage}"
-    return telegram_help_text()
-
-
-def resolve_telegram_command(text: object) -> Optional[tuple[str, tuple[str, ...]]]:
-    parsed = parse_telegram_command(text)
-    if parsed is None:
-        return None
-    target, implied_arguments = TELEGRAM_COMMAND_ALIASES.get(parsed.name, (parsed.name, ()))
-    if parsed.name == "start":
-        return target, implied_arguments
-    return target, implied_arguments + parsed.arguments
-
-
-def sync_telegram_commands(token: str) -> None:
-    """Publish the supported command menu without starting a report or listener."""
-    if not token:
-        raise ValueError("TELEGRAM_BOT_TOKEN is required")
-    telegram_client.set_commands(token, list(TELEGRAM_COMMANDS))
-
-
-=======
->>>>>>> 2d3cbf2 (refactor(telegram): delegate bot orchestration to adapter module)
 def make_log_path() -> Path:
     file_descriptor, filename = tempfile.mkstemp(prefix="codex_ping-", suffix=".log")
     os.close(file_descriptor)
@@ -1039,160 +955,6 @@ def finalize_log(log_path: Path, keep_log: bool, retention_days: int) -> None:
     cleanup_expired_logs(log_path.parent, retention_days)
 
 
-<<<<<<< HEAD
-def handle_telegram_message(
-    args: argparse.Namespace,
-    message: Dict[str, Any],
-    access_policy: TelegramAccessPolicy,
-) -> None:
-    sender = message.get("from") if isinstance(message.get("from"), dict) else {}
-    sender_id = sender.get("id")
-    chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
-    chat_id = chat.get("id")
-
-    if not access_policy.allows_user(sender_id):
-        print(f"Rejected Telegram message from unauthorized user id: {sender_id}", file=sys.stderr)
-        return
-    if not access_policy.allows_chat(chat_id):
-        print(f"Rejected Telegram message from unauthorized chat id: {chat_id}", file=sys.stderr)
-        return
-
-    resolved = resolve_telegram_command(message.get("text"))
-    if resolved is None:
-        telegram_client.send_message(
-            args.telegram_token, chat_id, f"Comando non riconosciuto.\n\n{telegram_help_text()}"
-        )
-        return
-
-    command, command_args = resolved
-    if command == "help":
-        if command_args:
-            telegram_client.send_message(
-                args.telegram_token, chat_id, telegram_command_usage("help")
-            )
-        else:
-            telegram_client.send_message(args.telegram_token, chat_id, telegram_help_text())
-        return
-
-    if command == "remote":
-        if command_args in ((), ("status",)):
-            telegram_client.send_message(
-                args.telegram_token, chat_id, build_remote_control_health_summary(args)
-            )
-            return
-        if command_args == ("restart",):
-            telegram_client.send_message(
-                args.telegram_token, chat_id, restart_codex_remote_control_service()
-            )
-            return
-        telegram_client.send_message(args.telegram_token, chat_id, telegram_command_usage("remote"))
-        return
-
-    if command == "services":
-        if not command_args:
-            telegram_client.send_message(args.telegram_token, chat_id, build_services_summary())
-            return
-        if command_args == ("diag",):
-            telegram_client.send_message(args.telegram_token, chat_id, build_diagnostics_summary())
-            return
-        telegram_client.send_message(
-            args.telegram_token, chat_id, telegram_command_usage("services")
-        )
-        return
-
-    if command == "credits":
-        if not command_args:
-            summary = build_credits_summary(args)
-        elif command_args == ("full",):
-            summary = build_credits_summary(args, full=True)
-        elif command_args == ("legacy-reset",):
-            summary = build_full_reset_credits_summary(args)
-        else:
-            telegram_client.send_message(
-                args.telegram_token, chat_id, telegram_command_usage("credits")
-            )
-            return
-        telegram_client.send_message(args.telegram_token, chat_id, summary)
-        return
-
-    if command not in {"status", "ping"}:
-        telegram_client.send_message(
-            args.telegram_token, chat_id, f"Comando non riconosciuto.\n\n{telegram_help_text()}"
-        )
-        return
-
-    if command_args not in ((), ("full",)):
-        telegram_client.send_message(args.telegram_token, chat_id, telegram_command_usage(command))
-        return
-
-    status_only = command == "status"
-    report_format = "full" if command_args == ("full",) else "minimal"
-    try:
-        result = run_report(args, status_only=status_only, report_format=report_format)
-    except PingAlreadyRunningError:
-        telegram_client.send_message(
-            args.telegram_token, chat_id, "ℹ️ Un ping Codex e' gia' in corso; riprova tra poco."
-        )
-        return
-    try:
-        telegram_client.send_report(
-            args.telegram_token, str(chat_id), result.summary, result.log_path, report_format
-        )
-    finally:
-        finalize_log(result.log_path, args.keep_log, args.log_retention_days)
-    if result.exit_code != 0:
-        print(
-            f"Telegram command /{command} finished with exit code {result.exit_code}",
-            file=sys.stderr,
-        )
-
-
-def run_telegram_listener(args: argparse.Namespace) -> int:
-    try:
-        lock_descriptor, lock_path = acquire_listener_lock()
-    except ListenerAlreadyRunningError as exc:
-        print(f"Telegram listener already running: {exc}", file=sys.stderr)
-        return 0
-    try:
-        return run_telegram_listener_unlocked(args)
-    finally:
-        release_lock(lock_descriptor)
-
-
-def run_telegram_listener_unlocked(args: argparse.Namespace) -> int:
-    if not args.telegram_token:
-        print("Telegram listener requires TELEGRAM_BOT_TOKEN.", file=sys.stderr)
-        return 1
-    try:
-        access_policy = TelegramAccessPolicy(
-            frozenset(telegram_client.parse_allowed_user_ids(args.telegram_allowed_user_ids)),
-            frozenset(
-                telegram_client.parse_allowed_chat_ids(
-                    args.telegram_allowed_chat_ids,
-                    args.telegram_chat_id,
-                )
-            ),
-        )
-    except TelegramConfigurationError as exc:
-        print(f"Telegram listener configuration error: {exc}", file=sys.stderr)
-        return 1
-
-    offset = None
-    if not args.telegram_replay_updates:
-        updates = telegram_client.get_updates(args.telegram_token, None, 0)
-        update_ids = [
-            update.get("update_id")
-            for update in updates
-            if isinstance(update.get("update_id"), int)
-        ]
-        if update_ids:
-            offset = max(update_ids) + 1
-
-    print(
-        "Listening for Telegram commands from "
-        f"user ids: {sorted(access_policy.allowed_user_ids)}, "
-        f"chat ids: {sorted(access_policy.allowed_chat_ids)}"
-=======
 def telegram_handlers() -> telegram_bot.BotHandlers:
     return telegram_bot.BotHandlers(
         build_services_summary=build_services_summary,
@@ -1204,7 +966,6 @@ def telegram_handlers() -> telegram_bot.BotHandlers:
         run_report=run_report,
         finalize_log=finalize_log,
         ping_already_running_error=PingAlreadyRunningError,
->>>>>>> 2d3cbf2 (refactor(telegram): delegate bot orchestration to adapter module)
     )
 
 
