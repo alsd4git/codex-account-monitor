@@ -1,4 +1,4 @@
-"""Small stdlib Telegram Bot API client."""
+"""Telegram transport adapter built on the shared telegram-bot-core package."""
 
 from __future__ import annotations
 
