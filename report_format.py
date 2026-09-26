@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 
 from codex_status import (
     CodexAccountSnapshot,
@@ -15,7 +14,7 @@ from codex_status import (
 )
 
 
-def format_timestamp(value: Optional[int]) -> str:
+def format_timestamp(value: int | None) -> str:
     if value is None:
         return "n/a"
     return datetime.fromtimestamp(value).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
@@ -49,7 +48,7 @@ def format_excerpt(text: str, limit: int = 4000) -> str:
     return f"{cleaned[: limit - 20].rstrip()}\n...[truncated]"
 
 
-def format_window(window: Optional[CodexRateWindow]) -> str:
+def format_window(window: CodexRateWindow | None) -> str:
     if window is None:
         return "n/a"
     reset = format_timestamp(window.reset_at)
@@ -66,7 +65,7 @@ def format_window(window: Optional[CodexRateWindow]) -> str:
     )
 
 
-def format_credits(credits: Optional[CodexCredits]) -> str:
+def format_credits(credits: CodexCredits | None) -> str:
     if credits is None:
         return "Crediti: unavailable"
     if credits.unlimited:
@@ -80,7 +79,7 @@ def format_credits(credits: Optional[CodexCredits]) -> str:
     return "Crediti: stato sconosciuto"
 
 
-def format_individual_limit(limit: Optional[CodexIndividualLimit]) -> str:
+def format_individual_limit(limit: CodexIndividualLimit | None) -> str:
     if limit is None:
         return "Allowance: unavailable"
     remaining = "n/a" if limit.remaining is None else f"{limit.remaining:g}"
@@ -98,7 +97,7 @@ def format_individual_limit(limit: Optional[CodexIndividualLimit]) -> str:
 
 
 def format_credits_with_allowance_minimal(
-    credits: Optional[CodexCredits], limit: Optional[CodexIndividualLimit]
+    credits: CodexCredits | None, limit: CodexIndividualLimit | None
 ) -> str:
     if limit is None:
         return f"💳 {format_credits(credits)}"
@@ -129,7 +128,7 @@ def format_reset_credit_detail(credit: CodexRateLimitResetCredit) -> str:
     return f"{status}: granted {granted}, expires {expires}{expires_in}"
 
 
-def format_reset_credits(reset_credits: Optional[CodexRateLimitResetCredits]) -> str:
+def format_reset_credits(reset_credits: CodexRateLimitResetCredits | None) -> str:
     if reset_credits is None:
         return "Reset manuali: unavailable"
     count = reset_credits.available_count
@@ -193,7 +192,7 @@ def format_alert_minimal(alert: str) -> str:
     return f"⚠️ {alert}"
 
 
-def format_window_minimal(window: Optional[CodexRateWindow]) -> str:
+def format_window_minimal(window: CodexRateWindow | None) -> str:
     if window is None:
         return "n/a"
     reset = format_timestamp(window.reset_at)

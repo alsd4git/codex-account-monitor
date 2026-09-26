@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run `codex_ping`, capture a full log, and ship a recap to Telegram.
 
-This script is intentionally stdlib-only so it can run from cron without a
-virtualenv. It assumes the Codex CLI is installed locally and that the current
-user is already logged in.
+This script is designed to run through uv with the project's small shared
+Telegram dependency. It assumes the Codex CLI is installed locally and that
+the current user is already logged in.
 
 Environment variables:
   TELEGRAM_BOT_TOKEN   Telegram bot token used to post the recap/log.
@@ -29,17 +29,17 @@ import fcntl
 import json
 import os
 import re
-import signal
 import shlex
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import datetime
-import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 from urllib import error
 
 import report_format as report_formatter
@@ -352,7 +352,7 @@ def primary_window_transition(before: Any, after: Any) -> str:
     return "unchanged"
 
 
-def _window_observation(window: Any) -> Optional[Dict[str, Any]]:
+def _window_observation(window: Any) -> dict[str, Any] | None:
     if window is None:
         return None
     return {
@@ -369,7 +369,7 @@ def append_ping_observation(
     run: CommandRun,
     before: Any,
     after: Any,
-    before_error: Optional[str],
+    before_error: str | None,
 ) -> str:
     """Append redacted before/after usage telemetry to the retained command log."""
     transition = primary_window_transition(before, after)
@@ -487,7 +487,7 @@ def status_only_run(log_path: Path) -> CommandRun:
     )
 
 
-def serialize_window(window: Any) -> Optional[Dict[str, Any]]:
+def serialize_window(window: Any) -> dict[str, Any] | None:
     if window is None:
         return None
     return {
@@ -500,7 +500,7 @@ def serialize_window(window: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def serialize_credits(credits: Any) -> Optional[Dict[str, Any]]:
+def serialize_credits(credits: Any) -> dict[str, Any] | None:
     if credits is None:
         return None
     return {
@@ -510,7 +510,7 @@ def serialize_credits(credits: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def serialize_individual_limit(limit: Any) -> Optional[Dict[str, Any]]:
+def serialize_individual_limit(limit: Any) -> dict[str, Any] | None:
     if limit is None:
         return None
     return {
@@ -523,7 +523,7 @@ def serialize_individual_limit(limit: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def serialize_reset_credits(reset_credits: Any) -> Optional[Dict[str, Any]]:
+def serialize_reset_credits(reset_credits: Any) -> dict[str, Any] | None:
     if reset_credits is None:
         return None
     return {
@@ -542,7 +542,7 @@ def serialize_reset_credits(reset_credits: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def build_json_report(result: ReportResult) -> Dict[str, Any]:
+def build_json_report(result: ReportResult) -> dict[str, Any]:
     run = result.run
     snapshot = result.snapshot
     return {
@@ -772,7 +772,7 @@ def build_remote_control_health_summary(args: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
-def _load_credits_snapshot(args: argparse.Namespace) -> tuple[CodexAccountSnapshot, Optional[str]]:
+def _load_credits_snapshot(args: argparse.Namespace) -> tuple[CodexAccountSnapshot, str | None]:
     codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
     rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
     snapshot = build_account_snapshot(rpc_payload)

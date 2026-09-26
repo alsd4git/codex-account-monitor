@@ -6,7 +6,6 @@ import subprocess
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-
 SystemctlRunner = Callable[..., None]
 
 
