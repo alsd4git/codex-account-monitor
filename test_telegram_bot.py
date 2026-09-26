@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import stat
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -33,6 +36,20 @@ def handlers(**overrides):
 
 
 class TelegramBotTest(unittest.TestCase):
+    def test_listener_lock_uses_runtime_directory_and_releases(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as runtime_dir,
+            mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime_dir}, clear=False),
+        ):
+            descriptor, path = telegram_bot.acquire_listener_lock()
+            self.assertEqual(path.parent, Path(runtime_dir))
+            self.assertTrue(stat.S_ISREG(path.stat().st_mode))
+            with self.assertRaises(telegram_bot.ListenerAlreadyRunningError):
+                telegram_bot.acquire_listener_lock()
+            telegram_bot.release_listener_lock(descriptor)
+            descriptor, _ = telegram_bot.acquire_listener_lock()
+            telegram_bot.release_listener_lock(descriptor)
+
     def test_help_uses_registered_command_definitions(self) -> None:
         help_text = telegram_bot.telegram_help_text()
 
