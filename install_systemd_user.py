@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import systemd_utils
+
 SERVICE_NAME = "codex-ping-bot.service"
 
 
@@ -37,25 +39,10 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def service_dir() -> Path:
-    return Path.home() / ".config" / "systemd" / "user"
-
-
-def systemd_quote(value: str) -> str:
-    """Quote one systemd.exec argument without relying on shell syntax."""
-    if not value.strip():
-        raise ValueError("systemd argument must not be empty")
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
-    return f'"{escaped}"'
-
-
-def systemd_directory(value: str) -> str:
-    """Encode an absolute directory for a systemd path setting."""
-    path = Path(value)
-    if not path.is_absolute():
-        raise ValueError("systemd working directory must be absolute")
-    return str(path).replace("\\", "\\\\").replace(" ", "\\x20").replace("%", "%%")
-
+service_dir = systemd_utils.service_dir
+systemd_quote = systemd_utils.systemd_quote
+systemd_directory = systemd_utils.systemd_directory
+run_systemctl = systemd_utils.run_systemctl
 
 def unit_text(uv_bin: str) -> str:
     project_dir = Path(__file__).resolve().parent
@@ -81,10 +68,6 @@ WantedBy=default.target
 """
 
 
-def run_systemctl(*args: str) -> None:
-    subprocess.run(["systemctl", "--user", *args], check=True)
-
-
 def main() -> int:
     args = parse_args()
     contents = unit_text(args.uv_bin)
@@ -93,14 +76,14 @@ def main() -> int:
         return 0
 
     target_dir = service_dir()
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = target_dir / args.service_name
-    target_path.write_text(contents, encoding="utf-8")
-
-    run_systemctl("daemon-reload")
-    run_systemctl("enable", args.service_name)
-    if not args.no_start:
-        run_systemctl("restart", args.service_name)
+    installed = systemd_utils.install_user_units(
+        {args.service_name: contents},
+        args.service_name,
+        args.no_start,
+        target_dir=target_dir,
+        systemctl=run_systemctl,
+    )
+    target_path = installed[args.service_name]
 
     print(f"Installed {target_path}")
     if args.no_start:
