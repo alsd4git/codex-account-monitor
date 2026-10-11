@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 
@@ -16,6 +18,76 @@ import codex_ping_report as report
 
 
 class EnvironmentTest(unittest.TestCase):
+    def test_local_env_warns_for_group_or_other_permissions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            env_file.write_text("TOKEN=do-not-print\n", encoding="utf-8")
+            env_file.chmod(0o644)
+            stderr = StringIO()
+            with (
+                mock.patch.dict(os.environ, {"CODEX_PING_ENV_FILE": str(env_file)}, clear=True),
+                redirect_stderr(stderr),
+            ):
+                report.load_local_env()
+
+        warning = stderr.getvalue()
+        self.assertIn("broader than owner-only (0644)", warning)
+        self.assertIn("chmod 600", warning)
+        self.assertNotIn("do-not-print", warning)
+
+    def test_local_env_accepts_owner_only_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            env_file.write_text("TOKEN=private\n", encoding="utf-8")
+            env_file.chmod(0o600)
+            stderr = StringIO()
+            with (
+                mock.patch.dict(os.environ, {"CODEX_PING_ENV_FILE": str(env_file)}, clear=True),
+                redirect_stderr(stderr),
+            ):
+                report.load_local_env()
+
+        self.assertEqual(stderr.getvalue(), "")
+
+    def test_local_env_symlink_is_reported_without_following_for_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "secrets.env"
+            env_link = Path(directory) / ".env"
+            target.write_text("TOKEN=private\n", encoding="utf-8")
+            target.chmod(0o644)
+            try:
+                env_link.symlink_to(target)
+            except (NotImplementedError, OSError):
+                self.skipTest("symbolic links are unavailable")
+            stderr = StringIO()
+            with (
+                mock.patch.dict(os.environ, {"CODEX_PING_ENV_FILE": str(env_link)}, clear=True),
+                mock.patch.object(report, "load_env_file"),
+                redirect_stderr(stderr),
+            ):
+                report.load_local_env()
+
+        self.assertIn("is a symbolic link; permissions were not checked", stderr.getvalue())
+        self.assertNotIn("0644", stderr.getvalue())
+
+    def test_env_permission_check_skips_non_posix_platforms(self) -> None:
+        missing_path = Path("missing.env")
+        stderr = StringIO()
+        with (
+            mock.patch.object(report.os, "name", "nt"),
+            redirect_stderr(stderr),
+        ):
+            report.warn_if_env_file_permissions_unsafe(missing_path)
+
+        self.assertEqual(stderr.getvalue(), "")
+
+    def test_missing_env_file_does_not_warn(self) -> None:
+        stderr = StringIO()
+        with redirect_stderr(stderr):
+            report.warn_if_env_file_permissions_unsafe(Path("missing.env"))
+
+        self.assertEqual(stderr.getvalue(), "")
+
     def test_parse_env_values_and_comments(self) -> None:
         self.assertEqual(report._parse_env_value("plain # comment"), "plain")
         self.assertEqual(report._parse_env_value("'value # kept'"), "value # kept")
