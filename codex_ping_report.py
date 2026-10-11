@@ -41,6 +41,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib import error
+from urllib.request import Request, urlopen
 
 import report_format as report_formatter
 import telegram_bot
@@ -71,6 +72,10 @@ DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
 CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
 CODEX_PING_BOT_SERVICE = "codex-ping-bot.service"
 CODEX_PING_TIMER = "codex-ping.timer"
+KITTYLITTER_SERVICE = "kittylitter.service"
+T3_CODE_SERVICE = "t3code.service"
+T3_LOCAL_ENVIRONMENT_URL = "http://127.0.0.1:3773/.well-known/t3/environment"
+T3_RELAY_HEALTH_URL = "https://relay.t3.codes/health"
 PING_LOCK_BASENAME = "codex-ping-execution"
 FAILURE_STATE_FILENAME = "scheduled-failures.json"
 
@@ -673,8 +678,66 @@ def build_services_summary() -> str:
             systemd_user_service_status(CODEX_PING_BOT_SERVICE),
             systemd_user_service_status(CODEX_PING_TIMER),
             systemd_user_service_status(CODEX_REMOTE_CONTROL_SERVICE),
+            systemd_user_service_status(KITTYLITTER_SERVICE),
+            systemd_user_service_status(T3_CODE_SERVICE),
         ]
     )
+
+
+def _probe_json_endpoint(url: str, expected_service: str | None = None) -> bool:
+    request = Request(url, headers={"Accept": "application/json", "User-Agent": "curl/8.0"})
+    try:
+        with urlopen(request, timeout=5) as response:
+            if response.status != 200:
+                return False
+            payload = json.loads(response.read())
+    except (OSError, error.URLError, TimeoutError, ValueError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    return expected_service is None or (
+        payload.get("ok") is True and payload.get("service") == expected_service
+    )
+
+
+def build_t3_connect_health_summary() -> str:
+    local_ok = _probe_json_endpoint(T3_LOCAL_ENVIRONMENT_URL)
+    relay_ok = _probe_json_endpoint(T3_RELAY_HEALTH_URL, expected_service="relay")
+    local_label = (
+        "✅ endpoint ambiente locale: HTTP 200"
+        if local_ok
+        else "❌ endpoint ambiente locale non raggiungibile"
+    )
+    relay_label = "✅ relay T3: healthy" if relay_ok else "❌ relay T3 non healthy/raggiungibile"
+    return "\n".join(
+        [
+            "🔌 T3 Connect",
+            systemd_user_service_status(T3_CODE_SERVICE),
+            local_label,
+            relay_label,
+            "ℹ️ Il relay health non verifica il tunnel autenticato di questo ambiente.",
+        ]
+    )
+
+
+def build_kittylitter_health_summary() -> str:
+    try:
+        result = subprocess.run(
+            ["kittylitter", "probe", "--timeout-secs", "5", "--linger-secs", "0"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=10,
+        )
+    except FileNotFoundError:
+        return "❌ Kittylitter probe: comando non trovato"
+    except subprocess.TimeoutExpired:
+        return "❌ Kittylitter probe: timeout"
+    if result.returncode == 0:
+        return "✅ Kittylitter probe Iroh: raggiungibile"
+    return f"❌ Kittylitter probe Iroh: exit {result.returncode}"
 
 
 def failure_state_path() -> Path:
@@ -739,6 +802,9 @@ def build_diagnostics_summary() -> str:
             systemd_user_service_status(CODEX_PING_BOT_SERVICE),
             systemd_user_service_status(CODEX_PING_TIMER),
             systemd_user_service_status(CODEX_REMOTE_CONTROL_SERVICE),
+            systemd_user_service_status(KITTYLITTER_SERVICE),
+            build_kittylitter_health_summary(),
+            *build_t3_connect_health_summary().splitlines()[1:],
             f"{linger_icon} Linger utente: {linger}",
             f"🕒 Prossimo ping: {systemd_user_property(CODEX_PING_TIMER, 'NextElapseUSecRealtime')}",
             f"↻ Ultimo trigger: {systemd_user_property(CODEX_PING_TIMER, 'LastTriggerUSec')}",

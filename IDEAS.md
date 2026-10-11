@@ -2,7 +2,7 @@
 
 ## Stato attuale
 
-- Il ping programmato usa come soluzione canonica un timer `systemd --user` alle `08:00` e `18:00`.
+- Il ping programmato usa come soluzione canonica un timer `systemd --user` alle `08:00`, `13:05` e `18:10`.
 - Il supporto cron resta disponibile solo come percorso legacy/migrazione.
 - Il comando di ping predefinito usa `gpt-6-luna` con reasoning `low`.
 - Il recap Telegram di default e' compatto; i report completi restano disponibili con `full`.

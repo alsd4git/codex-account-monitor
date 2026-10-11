@@ -12,7 +12,7 @@ from pathlib import Path
 
 BEGIN_MARKER = "# BEGIN codex_ping managed block"
 END_MARKER = "# END codex_ping managed block"
-DEFAULT_TIMES = ("08:00", "18:00")
+DEFAULT_TIMES = ("08:00", "13:05", "18:10")
 DEFAULT_LOG_PATH = "/tmp/codex_ping.cron.log"
 
 
@@ -23,7 +23,7 @@ def parse_args() -> argparse.Namespace:
         action="append",
         dest="times",
         default=None,
-        help="Daily HH:MM schedule. Can be passed multiple times. Default: 08:00 and 18:00.",
+        help="Daily HH:MM schedule. Can be passed multiple times. Default: 08:00, 13:05, and 18:10.",
     )
     parser.add_argument(
         "--uv-bin",
