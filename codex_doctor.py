@@ -181,6 +181,15 @@ def build_doctor_summary(
             env_detail,
         )
     )
+    invalid_settings = getattr(args, "doctor_config_warnings", ())
+    if invalid_settings:
+        checks.append(
+            _check(
+                "WARN",
+                "Typed environment settings",
+                f"invalid values ignored for {', '.join(invalid_settings)}",
+            )
+        )
 
     token_configured = bool(args.telegram_token)
     chat_configured = bool(args.telegram_chat_id)

@@ -24,6 +24,7 @@ class CodexDoctorTest(unittest.TestCase):
             telegram_chat_id="987654",
             telegram_allowed_user_ids="123",
             telegram_allowed_chat_ids="987654",
+            doctor_config_warnings=(),
         )
 
     def test_reports_healthy_probes_without_exposing_private_values(self) -> None:
@@ -81,6 +82,7 @@ class CodexDoctorTest(unittest.TestCase):
         self.assertNotIn("private@example.com", summary)
 
     def test_unavailable_checks_do_not_stop_remaining_probes_or_leak_errors(self) -> None:
+        self.args.doctor_config_warnings = ("CODEX_RPC_TIMEOUT",)
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             with (
@@ -127,6 +129,10 @@ class CodexDoctorTest(unittest.TestCase):
         self.assertIn("[UNAVAILABLE] Codex CLI", summary)
         self.assertIn("[UNAVAILABLE] Codex app-server/login", summary)
         self.assertIn("[WARN] Environment file:", summary)
+        self.assertIn(
+            "[WARN] Typed environment settings: invalid values ignored for CODEX_RPC_TIMEOUT",
+            summary,
+        )
         self.assertIn("[WARN] Telegram user allowlist: invalid configuration", summary)
         self.assertIn("[UNAVAILABLE] systemd --user codex-ping-bot.service", summary)
         self.assertIn("[UNAVAILABLE] User lingering", summary)

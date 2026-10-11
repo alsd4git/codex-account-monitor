@@ -125,6 +125,21 @@ class ReportResult:
 
 
 def parse_args() -> argparse.Namespace:
+    doctor_requested = "--doctor" in sys.argv[1:]
+    doctor_config_warnings: list[str] = []
+
+    def typed_env_default(name: str, default: str | int | float, converter: Any) -> Any:
+        raw_value = os.environ.get(name)
+        if raw_value is None:
+            return converter(default)
+        try:
+            return converter(raw_value)
+        except (argparse.ArgumentTypeError, TypeError, ValueError):
+            if not doctor_requested:
+                raise
+            doctor_config_warnings.append(name)
+            return converter(default)
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--command",
@@ -139,19 +154,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--command-timeout",
         type=int,
-        default=int(os.environ.get("CODEX_PING_TIMEOUT", DEFAULT_COMMAND_TIMEOUT)),
+        default=typed_env_default("CODEX_PING_TIMEOUT", DEFAULT_COMMAND_TIMEOUT, int),
         help="Max seconds to wait for the command. Default: %(default)s",
     )
     parser.add_argument(
         "--rpc-timeout",
         type=int,
-        default=int(os.environ.get("CODEX_RPC_TIMEOUT", DEFAULT_RPC_TIMEOUT)),
+        default=typed_env_default("CODEX_RPC_TIMEOUT", DEFAULT_RPC_TIMEOUT, int),
         help="Max seconds to wait for Codex app-server. Default: %(default)s",
     )
     parser.add_argument(
         "--reset-credits-timeout",
         type=int,
-        default=int(os.environ.get("CODEX_RESET_CREDITS_TIMEOUT", DEFAULT_RESET_CREDITS_TIMEOUT)),
+        default=typed_env_default(
+            "CODEX_RESET_CREDITS_TIMEOUT", DEFAULT_RESET_CREDITS_TIMEOUT, int
+        ),
         help="Max seconds to wait for Codex reset-credit lookup. Default: %(default)s",
     )
     parser.add_argument(
@@ -163,8 +180,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--log-retention-days",
         type=non_negative_int,
-        default=non_negative_int(
-            os.environ.get("CODEX_PING_LOG_RETENTION_DAYS", str(DEFAULT_LOG_RETENTION_DAYS))
+        default=typed_env_default(
+            "CODEX_PING_LOG_RETENTION_DAYS", DEFAULT_LOG_RETENTION_DAYS, non_negative_int
         ),
         help="Delete retained temporary logs older than this many days; 0 disables cleanup. Default: %(default)s",
     )
@@ -196,11 +213,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--telegram-poll-timeout",
         type=int,
-        default=int(
-            os.environ.get(
-                "TELEGRAM_POLL_TIMEOUT",
-                telegram_bot.DEFAULT_TELEGRAM_POLL_TIMEOUT,
-            )
+        default=typed_env_default(
+            "TELEGRAM_POLL_TIMEOUT", telegram_bot.DEFAULT_TELEGRAM_POLL_TIMEOUT, int
         ),
         help="Telegram getUpdates long-poll timeout in seconds. Default: %(default)s",
     )
@@ -248,24 +262,29 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--primary-warn-percent",
         type=float,
-        default=float(os.environ.get("CODEX_PRIMARY_WARN_PERCENT", DEFAULT_PRIMARY_WARN_PERCENT)),
+        default=typed_env_default(
+            "CODEX_PRIMARY_WARN_PERCENT", DEFAULT_PRIMARY_WARN_PERCENT, float
+        ),
         help="Warn when the 5h usage reaches this percent. Default: %(default)s",
     )
     parser.add_argument(
         "--weekly-warn-percent",
         type=float,
-        default=float(os.environ.get("CODEX_WEEKLY_WARN_PERCENT", DEFAULT_WEEKLY_WARN_PERCENT)),
+        default=typed_env_default("CODEX_WEEKLY_WARN_PERCENT", DEFAULT_WEEKLY_WARN_PERCENT, float),
         help="Warn when the weekly usage reaches this percent. Default: %(default)s",
     )
     parser.add_argument(
         "--reset-credit-warn-days",
         type=float,
-        default=float(
-            os.environ.get("CODEX_RESET_CREDIT_WARN_DAYS", DEFAULT_RESET_CREDIT_WARN_DAYS)
+        default=typed_env_default(
+            "CODEX_RESET_CREDIT_WARN_DAYS", DEFAULT_RESET_CREDIT_WARN_DAYS, float
         ),
         help="Warn when an available manual reset expires within this many days. Use 0 to disable. Default: %(default)s",
     )
-    parser.set_defaults(telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN", ""))
+    parser.set_defaults(
+        telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN", ""),
+        doctor_config_warnings=tuple(doctor_config_warnings),
+    )
     return parser.parse_args()
 
 
