@@ -80,6 +80,17 @@ Per un test rapido senza inviare Telegram:
 uv run codex_ping_report.py --dry-run
 ```
 
+Per iniziare la diagnostica dei problemi di installazione o runtime:
+
+```bash
+uv run codex_ping_report.py --doctor
+```
+
+`--doctor` controlla CLI/login Codex, configurazione Telegram, unit systemd e
+directory necessarie. Le verifiche sono in sola lettura: non eseguono un ping,
+non riavviano servizi, non inviano messaggi e non creano file. Il controllo
+dell'endpoint dei reset manuali è best-effort e richiede un'autenticazione locale.
+
 Per leggere solo login, crediti e limiti senza lanciare il ping:
 
 ```bash
