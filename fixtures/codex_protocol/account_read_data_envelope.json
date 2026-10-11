@@ -1,0 +1,10 @@
+{
+  "result": {
+    "data": {
+      "account": {
+        "type": "api"
+      },
+      "requires_openai_auth": false
+    }
+  }
+}
