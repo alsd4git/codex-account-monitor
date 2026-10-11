@@ -358,7 +358,42 @@ def load_env_file(path: Path, override: bool = False) -> None:
 
 def load_local_env() -> None:
     env_file = Path(os.environ.get("CODEX_PING_ENV_FILE", str(DEFAULT_ENV_FILE)))
+    warn_if_env_file_permissions_unsafe(env_file)
     load_env_file(env_file, override=False)
+
+
+def warn_if_env_file_permissions_unsafe(env_file: Path) -> None:
+    """Warn when a POSIX env file can be accessed by group or other users."""
+    if os.name != "posix":
+        return
+    try:
+        file_mode = env_file.lstat().st_mode
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        print(
+            f"⚠️ Could not check environment file permissions ({type(exc).__name__}).",
+            file=sys.stderr,
+        )
+        return
+
+    if stat.S_ISLNK(file_mode):
+        print(
+            f"⚠️ Environment file is a symbolic link; permissions were not checked: {env_file}",
+            file=sys.stderr,
+        )
+        return
+    if not stat.S_ISREG(file_mode):
+        return
+
+    broad_permissions = stat.S_IMODE(file_mode) & 0o077
+    if broad_permissions:
+        permissions = stat.S_IMODE(file_mode)
+        print(
+            f"⚠️ Environment file permissions are broader than owner-only "
+            f"({permissions:04o}): {env_file}. Run chmod 600 {shlex.quote(str(env_file))}.",
+            file=sys.stderr,
+        )
 
 
 def line_prefix(text: str) -> str:
