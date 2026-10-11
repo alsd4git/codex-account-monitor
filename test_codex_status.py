@@ -83,11 +83,10 @@ class CodexStatusTest(unittest.TestCase):
 
     def test_snapshot_labels_windows_from_fixture_durations(self) -> None:
         snapshot = build_snapshot_from_fixtures(
-            "account_read_chatgpt.json", "rate_limits_with_credits.json"
+            "account_read_chatgpt.json", "rate_limits_duration_override.json"
         )
 
-        self.assertEqual(snapshot.primary.label, "5h")
-        self.assertEqual(snapshot.secondary.label, "weekly")
+        self.assertEqual(snapshot.primary.label, "weekly")
 
     def test_snapshot_parses_individual_allowance(self) -> None:
         snapshot = build_snapshot_from_fixtures(

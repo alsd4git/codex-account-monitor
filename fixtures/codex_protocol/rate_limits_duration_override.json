@@ -1,0 +1,10 @@
+{
+  "result": {
+    "rateLimits": {
+      "primary": {
+        "usedPercent": 88,
+        "windowDurationMins": 10080
+      }
+    }
+  }
+}

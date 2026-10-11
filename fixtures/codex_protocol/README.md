@@ -8,6 +8,8 @@ These small, anonymized payloads document response shapes accepted by
   using the snake-case auth field.
 - `rate_limits_with_credits.json`: primary and weekly limits, credits, and an
   individual allowance.
+- `rate_limits_duration_override.json`: duration metadata that overrides the
+  positional primary-window label.
 - `rate_limits_data_envelope_flat.json`: wrapped flat-rate response.
 - `rate_limits_unknown_id.json` and `rate_limits_ambiguous_unknown_ids.json`:
   forward-compatible and ambiguous limit IDs.
