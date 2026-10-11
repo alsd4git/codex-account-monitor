@@ -117,7 +117,7 @@ Anteprima:
 uv run install_systemd_ping_timer.py --dry-run
 ```
 
-Installa, abilita e avvia i ping alle 08:00 e alle 18:00:
+Installa, abilita e avvia i ping alle 08:00, 13:05 e 18:10:
 
 ```bash
 uv run install_systemd_ping_timer.py
@@ -137,10 +137,15 @@ systemctl --user start codex-ping.service
 journalctl --user -u codex-ping.service -f
 ```
 
+Gli orari predefiniti sono `08:00`, `13:05` e `18:10`. I due orari pomeridiani
+danno alcuni minuti di margine dopo i confini attesi delle finestre; systemd puo'
+comunque slittare fino a `AccuracySec=1min`. Non vengono pianificati riavvii
+automatici dei servizi.
+
 ### Watcher reset settimanale opzionale
 
 Se vuoi controllare automaticamente il reset settimanale, puoi installare un
-secondo timer `systemd --user` indipendente dai ping delle 08:00 e 18:00. Il
+secondo timer `systemd --user` indipendente dai ping delle 08:00, 13:05 e 18:10. Il
 watcher interroga ogni cinque minuti `account/rateLimits/read`, memorizza
 l'ultimo reset osservato e rileva sia un avanzamento programmato sia uno
 spostamento significativo della scadenza in anticipo. Riconosce anche un calo
@@ -217,7 +222,8 @@ Se vuoi passare un env file diverso dal default:
 
 ```cron
 0 8 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
-0 18 * * * cd /path/to/codex-account-monitor && /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+5 13 * * * cd /path/to/codex-account-monitor && /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+10 18 * * * cd /path/to/codex-account-monitor && /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
 ```
 
 Il report minimale è già formattato a blocchi con una sintesi leggibile in chat.
@@ -247,7 +253,8 @@ Comandi canonici:
 - `/status [full]` legge login, crediti, reset manuali e limiti senza aprire la finestra 5h.
 - `/credits [full]` legge saldo, allowance individuale e reset manuali; `full` aggiunge il dettaglio completo dei reset.
 - `/ping [full]` esegue il ping reale e apre/aggiorna la finestra 5h.
-- `/services [diag]` mostra i servizi systemd; `diag` aggiunge timer, lingering e streak errori.
+- `/services [diag]` mostra i servizi systemd, incluso Kittylitter e T3; `diag` aggiunge timer, lingering, streak errori e probe Kittylitter/T3.
+- Il probe Kittylitter prova il collegamento Iroh con timeout. I probe T3 verificano servizio systemd, endpoint locale dell'ambiente e health globale del relay; non provano la raggiungibilita' end-to-end del tunnel autenticato.
 - `/remote [status|restart]` verifica remote-control oppure ne richiede esplicitamente il riavvio.
 - `/help` mostra i comandi.
 

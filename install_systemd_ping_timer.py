@@ -14,7 +14,7 @@ import systemd_utils
 
 SERVICE_NAME = "codex-ping.service"
 TIMER_NAME = "codex-ping.timer"
-DEFAULT_TIMES = ("08:00", "18:00")
+DEFAULT_TIMES = ("08:00", "13:05", "18:10")
 
 
 def parse_args() -> argparse.Namespace:
@@ -24,7 +24,7 @@ def parse_args() -> argparse.Namespace:
         action="append",
         dest="times",
         default=None,
-        help="Daily HH:MM schedule. Can be passed multiple times. Default: 08:00 and 18:00.",
+        help="Daily HH:MM schedule. Can be passed multiple times. Default: 08:00, 13:05, and 18:10.",
     )
     parser.add_argument(
         "--uv-bin",

@@ -17,6 +17,10 @@ import systemd_utils
 
 
 class CronInstallerTest(unittest.TestCase):
+    def test_ping_installers_share_three_default_times(self) -> None:
+        self.assertEqual(cron_installer.DEFAULT_TIMES, ("08:00", "13:05", "18:10"))
+        self.assertEqual(timer_installer.DEFAULT_TIMES, cron_installer.DEFAULT_TIMES)
+
     def test_build_block_quotes_every_shell_path(self) -> None:
         with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
             fake_module = Path(directory) / "install_cron.py"
@@ -204,7 +208,7 @@ class SystemdInstallerTest(unittest.TestCase):
                     "/opt/uv tools/uv",
                     "test-ping.service",
                     "test-ping.timer",
-                    ["08:00", "18:00"],
+                    ["08:00", "13:05", "18:10"],
                     "/tmp/codex ping.env",
                 )
 
@@ -212,7 +216,8 @@ class SystemdInstallerTest(unittest.TestCase):
         self.assertIn('codex_ping_report.py" --scheduled', service)
         self.assertIn('Environment="CODEX_PING_ENV_FILE=/tmp/codex ping.env"', service)
         self.assertIn("OnCalendar=*-*-* 08:00:00", timer)
-        self.assertIn("OnCalendar=*-*-* 18:00:00", timer)
+        self.assertIn("OnCalendar=*-*-* 13:05:00", timer)
+        self.assertIn("OnCalendar=*-*-* 18:10:00", timer)
         self.assertIn("Persistent=true", timer)
 
     def test_ping_timer_install_removes_only_managed_cron(self) -> None:
