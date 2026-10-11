@@ -71,12 +71,13 @@ class EnvironmentTest(unittest.TestCase):
         self.assertNotIn("0644", stderr.getvalue())
 
     def test_env_permission_check_skips_non_posix_platforms(self) -> None:
+        missing_path = Path("missing.env")
         stderr = StringIO()
         with (
             mock.patch.object(report.os, "name", "nt"),
             redirect_stderr(stderr),
         ):
-            report.warn_if_env_file_permissions_unsafe(Path("missing.env"))
+            report.warn_if_env_file_permissions_unsafe(missing_path)
 
         self.assertEqual(stderr.getvalue(), "")
 
