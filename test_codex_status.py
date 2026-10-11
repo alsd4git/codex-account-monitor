@@ -12,6 +12,23 @@ from unittest import mock
 
 import codex_status
 
+FIXTURE_DIR = Path(__file__).parent / "fixtures" / "codex_protocol"
+
+
+def load_protocol_fixture(name: str) -> dict[str, object]:
+    return json.loads((FIXTURE_DIR / name).read_text(encoding="utf-8"))
+
+
+def build_snapshot_from_fixtures(account_fixture: str, rate_fixture: str):
+    return codex_status.build_account_snapshot(
+        {
+            "responses": {
+                2: load_protocol_fixture(account_fixture),
+                3: load_protocol_fixture(rate_fixture),
+            }
+        }
+    )
+
 
 class Response:
     def __init__(self, payload: object) -> None:
@@ -56,97 +73,44 @@ class FakeProcess:
 
 class CodexStatusTest(unittest.TestCase):
     def test_snapshot_parses_current_payload(self) -> None:
-        snapshot = codex_status.build_account_snapshot(
-            {
-                "responses": {
-                    2: {"result": {"account": {"type": "chatgpt", "email": "a@example.test"}}},
-                    3: {"result": {"rateLimits": {"primary": {"usedPercent": "25.5"}}}},
-                }
-            }
+        snapshot = build_snapshot_from_fixtures(
+            "account_read_chatgpt.json", "rate_limits_with_credits.json"
         )
         self.assertTrue(snapshot.logged_in)
         self.assertEqual(snapshot.primary.used_percent, 25.5)
+        self.assertEqual(snapshot.secondary.label, "weekly")
         self.assertEqual(snapshot.compatibility_warnings, ())
 
-    def test_snapshot_labels_windows_from_duration(self) -> None:
-        snapshot = codex_status.build_account_snapshot(
-            {
-                "responses": {
-                    2: {"result": {"account": {"type": "chatgpt"}}},
-                    3: {
-                        "result": {
-                            "rateLimits": {
-                                "primary": {
-                                    "usedPercent": 88,
-                                    "windowDurationMins": 10080,
-                                }
-                            }
-                        }
-                    },
-                }
-            }
+    def test_snapshot_labels_windows_from_fixture_durations(self) -> None:
+        snapshot = build_snapshot_from_fixtures(
+            "account_read_chatgpt.json", "rate_limits_with_credits.json"
         )
 
-        self.assertEqual(snapshot.primary.label, "weekly")
+        self.assertEqual(snapshot.primary.label, "5h")
+        self.assertEqual(snapshot.secondary.label, "weekly")
 
     def test_snapshot_parses_individual_allowance(self) -> None:
-        snapshot = codex_status.build_account_snapshot(
-            {
-                "responses": {
-                    2: {"result": {"account": {"type": "chatgpt"}}},
-                    3: {
-                        "result": {
-                            "rateLimits": {
-                                "credits": {"hasCredits": True, "balance": None},
-                                "individualLimit": {
-                                    "limit": "1000",
-                                    "used": "1023.7056776285172",
-                                    "remainingPercent": 0,
-                                    "resetsAt": 1785542401,
-                                },
-                            }
-                        }
-                    },
-                }
-            }
+        snapshot = build_snapshot_from_fixtures(
+            "account_read_chatgpt.json", "rate_limits_with_credits.json"
         )
 
+        self.assertTrue(snapshot.credits.has_credits)
+        self.assertIsNone(snapshot.credits.balance)
         self.assertEqual(snapshot.individual_limit.limit, 1000)
         self.assertEqual(snapshot.individual_limit.remaining, 0)
         self.assertEqual(snapshot.individual_limit.reset_at, 1785542401)
 
     def test_snapshot_accepts_envelopes_snake_case_and_flat_rates(self) -> None:
-        snapshot = codex_status.build_account_snapshot(
-            {
-                "responses": {
-                    2: {
-                        "result": {
-                            "data": {
-                                "account": {"type": "api"},
-                                "requires_openai_auth": False,
-                            }
-                        }
-                    },
-                    3: {"result": {"data": {"primary": {"usedPercent": 8}}}},
-                }
-            }
+        snapshot = build_snapshot_from_fixtures(
+            "account_read_data_envelope.json", "rate_limits_data_envelope_flat.json"
         )
         self.assertTrue(snapshot.logged_in)
         self.assertEqual(snapshot.primary.used_percent, 8)
         self.assertEqual(len(snapshot.compatibility_warnings), 3)
 
     def test_snapshot_accepts_unknown_limit_id(self) -> None:
-        snapshot = codex_status.build_account_snapshot(
-            {
-                "responses": {
-                    2: {"result": {"account": {"type": "chatgpt"}}},
-                    3: {
-                        "result": {
-                            "rateLimitsByLimitId": {"renamed": {"secondary": {"usedPercent": 40}}}
-                        }
-                    },
-                }
-            }
+        snapshot = build_snapshot_from_fixtures(
+            "account_read_chatgpt.json", "rate_limits_unknown_id.json"
         )
         self.assertEqual(snapshot.secondary.used_percent, 40)
         self.assertIn(
@@ -155,43 +119,43 @@ class CodexStatusTest(unittest.TestCase):
         )
 
     def test_snapshot_rejects_ambiguous_unknown_limit_ids(self) -> None:
-        snapshot = codex_status.build_account_snapshot(
-            {
-                "responses": {
-                    2: {"result": {"account": {"type": "chatgpt"}}},
-                    3: {
-                        "result": {
-                            "rateLimitsByLimitId": {
-                                "alpha": {"primary": {"usedPercent": 10}},
-                                "beta": {"primary": {"usedPercent": 90}},
-                            }
-                        }
-                    },
-                }
-            }
+        snapshot = build_snapshot_from_fixtures(
+            "account_read_chatgpt.json", "rate_limits_ambiguous_unknown_ids.json"
         )
         self.assertIsNone(snapshot.primary)
         self.assertIn("multiple unknown limit ids", " ".join(snapshot.compatibility_warnings))
 
     def test_snapshot_warns_on_malformed_flat_rate_payload(self) -> None:
-        snapshot = codex_status.build_account_snapshot(
-            {
-                "responses": {
-                    2: {"result": {"account": {"type": "chatgpt"}}},
-                    3: {"result": {"primary": None}},
-                }
-            }
+        snapshot = build_snapshot_from_fixtures(
+            "account_read_chatgpt.json", "rate_limits_malformed_flat.json"
         )
         self.assertIsNone(snapshot.primary)
         self.assertIn("malformed rate-limits payload", " ".join(snapshot.compatibility_warnings))
 
     def test_snapshot_warns_on_unknown_rate_shape(self) -> None:
-        snapshot = codex_status.build_account_snapshot(
-            {"responses": {2: {"result": {}}, 3: {"result": {"future": {}}}}}
+        snapshot = build_snapshot_from_fixtures(
+            "account_read_chatgpt.json", "rate_limits_unknown_shape.json"
         )
         self.assertIn("unrecognized rate-limits payload", snapshot.compatibility_warnings[0])
 
+    def test_reset_credit_fixtures_cover_available_and_empty_payloads(self) -> None:
+        available_payload = load_protocol_fixture("reset_credits_available.json")
+        available = codex_status.parse_reset_credits(available_payload["data"])
+        self.assertEqual(available.available_count, 1)
+        self.assertEqual(len(available.credits), 1)
+        self.assertEqual(available.credits[0].status, "available")
+
+        empty = codex_status.parse_reset_credits(load_protocol_fixture("reset_credits_empty.json"))
+        unavailable = codex_status.parse_reset_credits(
+            load_protocol_fixture("reset_credits_unavailable.json")
+        )
+        self.assertEqual(empty.available_count, 0)
+        self.assertEqual(empty.credits, ())
+        self.assertIsNone(unavailable.available_count)
+        self.assertEqual(unavailable.credits, ())
+
     def test_fetch_reset_credits_accepts_data_envelope_and_custom_url(self) -> None:
+        payload = load_protocol_fixture("reset_credits_available.json")
         with (
             mock.patch.object(
                 codex_status,
@@ -201,7 +165,7 @@ class CodexStatusTest(unittest.TestCase):
             mock.patch.object(
                 codex_status.request,
                 "urlopen",
-                return_value=Response({"data": {"available_count": 1, "credits": []}}),
+                return_value=Response(payload),
             ) as urlopen,
             mock.patch.dict(
                 os.environ,

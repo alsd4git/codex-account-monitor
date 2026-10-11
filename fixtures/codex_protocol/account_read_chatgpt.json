@@ -1,0 +1,9 @@
+{
+  "result": {
+    "account": {
+      "type": "chatgpt",
+      "planType": "plus"
+    },
+    "requiresOpenaiAuth": false
+  }
+}

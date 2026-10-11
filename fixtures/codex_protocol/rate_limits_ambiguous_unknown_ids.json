@@ -1,0 +1,16 @@
+{
+  "result": {
+    "rateLimitsByLimitId": {
+      "alpha": {
+        "primary": {
+          "usedPercent": 10
+        }
+      },
+      "beta": {
+        "primary": {
+          "usedPercent": 90
+        }
+      }
+    }
+  }
+}
