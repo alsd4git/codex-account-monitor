@@ -46,6 +46,15 @@ from urllib.request import Request, urlopen
 import report_format as report_formatter
 import telegram_bot
 import telegram_client
+from codex_doctor import (
+    CODEX_PING_BOT_SERVICE,
+    CODEX_PING_TIMER,
+    CODEX_REMOTE_CONTROL_SERVICE,
+    build_doctor_summary,
+    systemd_user_property,
+    systemd_user_service_status,
+    user_lingering_status,
+)
 from codex_status import (
     CodexAccountSnapshot,
     add_reset_credits,
@@ -69,9 +78,6 @@ DEFAULT_WEEKLY_WARN_PERCENT = 95.0
 DEFAULT_RESET_CREDIT_WARN_DAYS = 7.0
 DEFAULT_LOG_RETENTION_DAYS = 14
 DEFAULT_ENV_FILE = Path(__file__).resolve().with_name(".env")
-CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
-CODEX_PING_BOT_SERVICE = "codex-ping-bot.service"
-CODEX_PING_TIMER = "codex-ping.timer"
 KITTYLITTER_SERVICE = "kittylitter.service"
 T3_CODE_SERVICE = "t3code.service"
 T3_LOCAL_ENVIRONMENT_URL = "http://127.0.0.1:3773/.well-known/t3/environment"
@@ -217,6 +223,11 @@ def parse_args() -> argparse.Namespace:
         "--status-only",
         action="store_true",
         help="Read auth, credits, and limits without running the Codex ping command.",
+    )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="Run read-only diagnostics without pinging Codex or contacting Telegram.",
     )
     parser.add_argument(
         "--scheduled",
@@ -616,61 +627,6 @@ def restart_codex_remote_control_service() -> str:
     return f"⚠️ Remote-control riavviato, ma stato servizio: {status}"
 
 
-def systemd_user_service_status(service_name: str) -> str:
-    active = subprocess.run(
-        ["systemctl", "--user", "is-active", service_name],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        timeout=10,
-    )
-    enabled = subprocess.run(
-        ["systemctl", "--user", "is-enabled", service_name],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        timeout=10,
-    )
-    active_label = active.stdout.strip() or active.stderr.strip() or f"exit {active.returncode}"
-    enabled_label = enabled.stdout.strip() or enabled.stderr.strip() or f"exit {enabled.returncode}"
-    icon = "✅" if active.returncode == 0 and active_label == "active" else "❌"
-    return f"{icon} {service_name}: {active_label}, {enabled_label}"
-
-
-def systemd_user_property(unit_name: str, property_name: str) -> str:
-    result = subprocess.run(
-        ["systemctl", "--user", "show", unit_name, f"--property={property_name}", "--value"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        timeout=10,
-    )
-    if result.returncode != 0:
-        return "unavailable"
-    return result.stdout.strip() or "n/a"
-
-
-def user_lingering_status() -> str:
-    result = subprocess.run(
-        ["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        timeout=10,
-    )
-    if result.returncode != 0:
-        return "unavailable"
-    return result.stdout.strip().lower() or "n/a"
-
-
 def build_services_summary() -> str:
     return "\n".join(
         [
@@ -1036,8 +992,17 @@ def telegram_handlers() -> telegram_bot.BotHandlers:
 
 
 def main() -> int:
-    load_local_env()
+    env_load_error = None
+    try:
+        load_local_env()
+    except (OSError, UnicodeError) as exc:
+        if "--doctor" not in sys.argv[1:]:
+            raise
+        env_load_error = type(exc).__name__
     args = parse_args()
+    if args.doctor:
+        print(build_doctor_summary(args, DEFAULT_ENV_FILE, env_load_error))
+        return 0
     cleanup_expired_logs(Path(tempfile.gettempdir()), args.log_retention_days)
     if args.sync_telegram_commands:
         try:

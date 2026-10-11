@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 
@@ -27,6 +29,24 @@ from report_format import (
 
 
 class CodexPingHelpersTest(unittest.TestCase):
+    def test_doctor_mode_skips_report_and_log_cleanup(self) -> None:
+        output = StringIO()
+        with (
+            mock.patch.object(app.sys, "argv", ["codex_ping_report.py", "--doctor"]),
+            mock.patch.object(app, "load_local_env"),
+            mock.patch.object(app, "build_doctor_summary", return_value="[OK] doctor") as doctor,
+            mock.patch.object(app, "cleanup_expired_logs") as cleanup,
+            mock.patch.object(app, "run_report") as run_report,
+            redirect_stdout(output),
+        ):
+            result = app.main()
+
+        self.assertEqual(result, 0)
+        doctor.assert_called_once()
+        cleanup.assert_not_called()
+        run_report.assert_not_called()
+        self.assertEqual(output.getvalue(), "[OK] doctor\n")
+
     def test_primary_window_transition_classifies_open_and_unchanged(self) -> None:
         before = CodexAccountSnapshot(logged_in=True, requires_openai_auth=False)
         after = CodexAccountSnapshot(
