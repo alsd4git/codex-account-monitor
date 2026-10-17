@@ -107,7 +107,6 @@ class TelegramClientTest(unittest.TestCase):
         with mock.patch.object(telegram_client.TelegramBotApi, "get_updates", return_value=[]):
             self.assertEqual(telegram_client.get_updates("token", 3, 10), [])
 
-
     def test_structured_429_honors_retry_after_before_retrying(self) -> None:
         rate_limit = TelegramApiError(
             "sendMessage",
@@ -168,9 +167,7 @@ class TelegramClientTest(unittest.TestCase):
                 telegram_client.send_message("token", "1", "summary")
 
         self.assertEqual(post_json.call_count, telegram_client.DELIVERY_ATTEMPTS)
-        self.assertEqual(
-            sleep.call_args_list, [mock.call(1), mock.call(2)]
-        )
+        self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
 
     def test_bad_request_and_unauthorized_are_not_retried(self) -> None:
         for code in (400, 401, 403):
