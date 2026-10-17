@@ -16,7 +16,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "telegram-bot-core", git = "https://github.com/alsd4git/telegram-bot-core.git?tag=v0.1.0" }]
+requires-dist = [{ name = "telegram-bot-core", git = "https://github.com/alsd4git/telegram-bot-core.git?tag=v0.2.0" }]
 
 [package.metadata.requires-dev]
 dev = [{ name = "ruff", specifier = ">=0.13,<1" }]
@@ -48,5 +48,5 @@ wheels = [
 
 [[package]]
 name = "telegram-bot-core"
-version = "0.1.0"
-source = { git = "https://github.com/alsd4git/telegram-bot-core.git?tag=v0.1.0#5aed0da87acf6d789afe092136d79957f1bd5b1d" }
+version = "0.2.0"
+source = { git = "https://github.com/alsd4git/telegram-bot-core.git?tag=v0.2.0#7a5278528ed637d75cdcc5a8984ac5f1b730f6e7" }
