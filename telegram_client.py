@@ -7,34 +7,54 @@ from pathlib import Path
 from typing import Any
 from urllib import error
 
-from telegram_bot_core import TelegramBotApi, parse_telegram_ids, split_telegram_message
+from telegram_bot_core import (
+    TelegramApiError,
+    TelegramBotApi,
+    parse_telegram_ids,
+    split_telegram_message,
+)
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_MESSAGE_CHARACTERS = 4096
 DELIVERY_ATTEMPTS = 3
 DELIVERY_RETRY_DELAYS = (1, 2)
+# Never hold the long-polling listener for an unbounded Telegram flood-wait.
+MAX_TELEGRAM_RETRY_AFTER_SECONDS = 30
 
 
 def is_transient_delivery_error(exc: Exception) -> bool:
-    """Return whether a Telegram request can safely be retried best-effort."""
+    """Retry transport failures and Telegram throttling/server errors only."""
+    if isinstance(exc, TelegramApiError):
+        # v0.2.0 parses JSON HTTP 429/5xx into structured API errors.
+        code = exc.error_code
+        return code == 429 or (code is not None and code >= 500)
     if isinstance(exc, error.HTTPError):
+        # Keep fallback support for non-JSON upstream/proxy HTTP responses.
         return exc.code == 429 or exc.code >= 500
     if isinstance(exc, (TimeoutError, error.URLError, OSError)):
         return True
-    # Telegram API errors arrive as JSON with HTTP 200. They generally reflect
-    # malformed requests or authorization failures, not transient transport issues.
     return False
 
 
 def retry_delivery(operation: Any) -> Any:
-    """Retry only transient Telegram delivery failures with bounded backoff."""
+    """Retry transient failures; never retry before Telegram's retry_after.
+
+    Long flood-waits are surfaced to the caller rather than sleeping too long
+    or retrying early, which could block the Telegram listener.
+    """
     for attempt in range(DELIVERY_ATTEMPTS):
         try:
             return operation()
         except Exception as exc:
             if not is_transient_delivery_error(exc) or attempt == DELIVERY_ATTEMPTS - 1:
                 raise
-            time.sleep(DELIVERY_RETRY_DELAYS[attempt])
+            delay = DELIVERY_RETRY_DELAYS[attempt]
+            if isinstance(exc, TelegramApiError) and exc.error_code == 429:
+                if exc.retry_after is not None:
+                    if exc.retry_after > MAX_TELEGRAM_RETRY_AFTER_SECONDS:
+                        raise
+                    delay = max(delay, exc.retry_after)
+            time.sleep(delay)
 
 
 def post_json(token: str, method: str, payload: dict[str, Any]) -> dict[str, Any]:

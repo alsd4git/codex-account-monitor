@@ -286,7 +286,16 @@ uv run --locked codex_ping_report.py --sync-telegram-commands
 Il comando usa `TELEGRAM_BOT_TOKEN`, non avvia né il report né il listener ed è idempotente. In alternativa, puoi impostare manualmente gli stessi comandi in BotFather con `/mybots` → *Edit Bot* → *Edit Commands*.
 
 Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi timer e run manuali possono continuare a spedire messaggi. Un lock locale impedisce due listener sullo stesso host; un secondo lock evita `codex exec` concorrenti tra timer, `/ping` e invocazioni manuali. Evita comunque di avviare un webhook o un listener su un secondo host con lo stesso bot.
-Gli invii Telegram usano fino a tre tentativi con backoff breve esclusivamente per errori transitori di rete, rate limit e server 5xx; richieste non valide e problemi di autorizzazione non vengono ritentati. I messaggi oltre il limite Telegram di 4096 caratteri vengono divisi automaticamente senza perdere contenuto.
+Gli invii Telegram usano fino a tre tentativi per errori transitori di rete,
+rate limit 429 e server 5xx; errori 400/403, richieste non valide e problemi
+di autorizzazione non vengono ritentati. Con `telegram-bot-core v0.2.0` viene
+rispettato il `retry_after` restituito da Telegram, se non supera 30 secondi:
+se il server richiede un'attesa più lunga, l'invio fallisce subito senza
+ritentare prematuramente e senza bloccare a lungo il listener. Negli altri
+casi il backoff rimane breve (1 e 2 secondi). I messaggi oltre il limite
+Telegram di 4096 caratteri vengono divisi automaticamente senza perdere
+contenuto. Le nuove callback e inline keyboard del core restano disabilitate:
+il listener continua a ricevere soltanto gli aggiornamenti di tipo `message`.
 Per una prova veloce:
 
 ```bash
