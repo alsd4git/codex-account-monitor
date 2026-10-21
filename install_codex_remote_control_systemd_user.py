@@ -46,7 +46,7 @@ StartLimitBurst=10
 
 [Service]
 Type=simple
-ExecStart=/bin/bash -lc 'exec codex remote-control'
+ExecStart=/bin/bash -lc 'exec codex remote-control --no-daemon'
 Restart=on-failure
 RestartSec=10
 KillSignal=SIGINT

@@ -371,10 +371,12 @@ systemctl --user stop codex-remote-control.service
 journalctl --user -u codex-remote-control.service -f
 ```
 
-La unit avvia `codex remote-control` tramite:
+La unit avvia Codex in foreground, cosi' systemd puo' monitorare il processo e
+riavviarlo se termina in errore. Il `--no-daemon` evita che il CLI avvii un
+daemon separato e termini subito:
 
 ```bash
-/bin/bash -lc 'exec codex remote-control'
+/bin/bash -lc 'exec codex remote-control --no-daemon'
 ```
 
 Questo evita di fissare il path npm assoluto del binario, quindi resta piu' robusto se aggiorni Codex o cambi installazione Node. Se `remote-control` segnala socket gia' in uso o connessione in errore, ferma eventuali processi manuali `codex app-server`, `codex app-server proxy` e `codex remote-control`, poi riavvia il servizio.

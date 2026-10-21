@@ -27,6 +27,43 @@ class CodexDoctorTest(unittest.TestCase):
             doctor_config_warnings=(),
         )
 
+    def test_idle_oneshot_is_healthy_when_timer_is_active_and_last_run_succeeded(self) -> None:
+        with (
+            mock.patch.object(
+                codex_doctor,
+                "systemd_user_service_status",
+                return_value="✅ codex-ping.timer: active, enabled",
+            ),
+            mock.patch.object(
+                codex_doctor,
+                "systemd_user_property",
+                side_effect=["success", "0", "Thu 2026-10-22 08:00:05 CEST"],
+            ),
+        ):
+            status = codex_doctor._expected_oneshot_status("codex-ping.service")
+
+        self.assertEqual(
+            status,
+            "inactive between runs; codex-ping.timer active; last run succeeded",
+        )
+
+    def test_idle_oneshot_is_not_healthy_when_last_run_failed(self) -> None:
+        with (
+            mock.patch.object(
+                codex_doctor,
+                "systemd_user_service_status",
+                return_value="✅ codex-weekly-watch.timer: active, enabled",
+            ),
+            mock.patch.object(
+                codex_doctor,
+                "systemd_user_property",
+                side_effect=["exit-code", "1"],
+            ),
+        ):
+            status = codex_doctor._expected_oneshot_status("codex-weekly-watch.service")
+
+        self.assertIsNone(status)
+
     def test_reports_healthy_probes_without_exposing_private_values(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
