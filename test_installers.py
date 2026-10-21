@@ -200,6 +200,13 @@ class SystemdInstallerTest(unittest.TestCase):
             [mock.call("daemon-reload"), mock.call("enable", args.service_name)],
         )
 
+    def test_remote_control_unit_keeps_codex_in_foreground(self) -> None:
+        unit = remote_installer.unit_text()
+
+        self.assertIn("Type=simple", unit)
+        self.assertIn("exec codex remote-control --no-daemon", unit)
+        self.assertIn("Restart=on-failure", unit)
+
     def test_ping_timer_unit_uses_expected_schedule_and_quotes_paths(self) -> None:
         with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
             fake_module = Path(directory) / "install_systemd_ping_timer.py"

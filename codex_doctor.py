@@ -22,6 +22,10 @@ CODEX_PING_TIMER = "codex-ping.timer"
 CODEX_WEEKLY_WATCH_SERVICE = "codex-weekly-watch.service"
 CODEX_WEEKLY_WATCH_TIMER = "codex-weekly-watch.timer"
 CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
+ONESHOT_SERVICE_TIMERS = {
+    CODEX_PING_SERVICE: CODEX_PING_TIMER,
+    CODEX_WEEKLY_WATCH_SERVICE: CODEX_WEEKLY_WATCH_TIMER,
+}
 
 
 def systemd_user_service_status(service_name: str) -> str:
@@ -81,6 +85,23 @@ def user_lingering_status() -> str:
 
 def _check(status: str, label: str, detail: str) -> str:
     return f"[{status}] {label}: {detail}"
+
+
+def _expected_oneshot_status(service_name: str) -> str | None:
+    """Describe an idle oneshot as healthy when its timer is armed and no run failed."""
+    timer_name = ONESHOT_SERVICE_TIMERS.get(service_name)
+    if timer_name is None:
+        return None
+    timer_status = systemd_user_service_status(timer_name)
+    if not timer_status.startswith("✅"):
+        return None
+    result = systemd_user_property(service_name, "Result").lower()
+    exit_status = systemd_user_property(service_name, "ExecMainStatus")
+    if result not in ("success", "n/a") or exit_status not in ("0", "n/a"):
+        return None
+    exit_timestamp = systemd_user_property(service_name, "ExecMainExitTimestamp")
+    last_run = "last run succeeded" if exit_timestamp != "n/a" else "no failed run recorded"
+    return f"inactive between runs; {timer_name} active; {last_run}"
 
 
 def _directory_check(label: str, directory: Path) -> str:
@@ -257,6 +278,15 @@ def build_doctor_summary(
             continue
         if status_text.startswith("✅"):
             status = "OK"
+        elif unit in ONESHOT_SERVICE_TIMERS:
+            try:
+                expected_status = _expected_oneshot_status(unit)
+            except (OSError, RuntimeError, TimeoutError, subprocess.TimeoutExpired):
+                expected_status = None
+            if expected_status is not None:
+                checks.append(_check("OK", f"systemd --user {unit}", expected_status))
+                continue
+            status = "WARN"
         elif any(
             term in status_text.lower() for term in ("bus", "not been booted", "command not found")
         ):
