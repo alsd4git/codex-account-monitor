@@ -242,6 +242,7 @@ class EnvironmentTest(unittest.TestCase):
             dry_run=False,
             status_only=True,
             report_format="minimal",
+            keep_log=False,
             json=False,
         )
         result = SimpleNamespace(exit_code=0, log_path=Path("mock.log"), summary="status")
