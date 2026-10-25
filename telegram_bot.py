@@ -14,6 +14,7 @@ from typing import Any
 
 from telegram_bot_core import (
     TelegramAccessPolicy,
+    TelegramApiError,
     TelegramConfigurationError,
     parse_telegram_command,
 )
@@ -21,6 +22,9 @@ from telegram_bot_core import (
 import telegram_client
 
 DEFAULT_TELEGRAM_POLL_TIMEOUT = 30
+POLL_FAILURE_BACKOFF_SECONDS = 5
+# Limit each individual sleep, while honoring the full Telegram flood-wait.
+MAX_POLL_SLEEP_SECONDS = 300
 LISTENER_LOCK_BASENAME = "codex-ping-bot"
 
 
@@ -220,6 +224,21 @@ def is_expected_poll_timeout(exc: Exception) -> bool:
     return isinstance(exc, TimeoutError) or "timed out" in message or "timeout" in message
 
 
+def sleep_poll_rate_limit(retry_after: int | None) -> int:
+    """Honor Telegram's delay with bounded sleep intervals.
+
+    A long flood-wait may take multiple intervals; never poll before the full
+    delay elapses, and leave the process interruptible by systemd.
+    """
+    remaining = max(POLL_FAILURE_BACKOFF_SECONDS, retry_after or 0)
+    total = remaining
+    while remaining > 0:
+        interval = min(remaining, MAX_POLL_SLEEP_SECONDS)
+        time.sleep(interval)
+        remaining -= interval
+    return total
+
+
 def listener_lock_path() -> Path:
     runtime_dir_value = os.environ.get("XDG_RUNTIME_DIR", "")
     runtime_dir = Path(runtime_dir_value) if runtime_dir_value else None
@@ -315,6 +334,16 @@ def run_telegram_listener_unlocked(args: Any, handlers: BotHandlers) -> int:
             print("Telegram listener stopped.")
             return 0
         except Exception as exc:  # pragma: no cover - long-running operational path
+            if isinstance(exc, TelegramApiError) and exc.error_code == 429:
+                requested_delay = max(POLL_FAILURE_BACKOFF_SECONDS, exc.retry_after or 0)
+                print(
+                    f"Telegram getUpdates rate limited; retrying after {requested_delay}s.",
+                    file=sys.stderr,
+                )
+                if args.listen_once:
+                    return 0
+                sleep_poll_rate_limit(exc.retry_after)
+                continue
             if is_expected_poll_timeout(exc):
                 poll_timeout_errors += 1
                 if poll_timeout_errors == 1 or poll_timeout_errors % 20 == 0:
@@ -323,11 +352,11 @@ def run_telegram_listener_unlocked(args: Any, handlers: BotHandlers) -> int:
                         f"(suppressed count: {poll_timeout_errors})",
                         file=sys.stderr,
                     )
-                time.sleep(5)
+                time.sleep(POLL_FAILURE_BACKOFF_SECONDS)
                 if args.listen_once:
                     return 0
                 continue
             print(f"Telegram listener error: {exc}", file=sys.stderr)
-            time.sleep(5)
+            time.sleep(POLL_FAILURE_BACKOFF_SECONDS)
         if args.listen_once:
             return 0
