@@ -309,7 +309,8 @@ class CommandRunnerTest(unittest.TestCase):
 
             with (
                 mock.patch.object(
-                    report, "resolve_codex_binary_with_warning",
+                    report,
+                    "resolve_codex_binary_with_warning",
                     return_value=("/usr/bin/codex", None),
                 ),
                 mock.patch.object(report, "make_log_path", return_value=log_path),
