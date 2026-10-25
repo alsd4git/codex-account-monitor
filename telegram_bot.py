@@ -299,16 +299,7 @@ def run_telegram_listener_unlocked(args: Any, handlers: BotHandlers) -> int:
         return 1
 
     offset = None
-    if not args.telegram_replay_updates:
-        updates = telegram_client.get_updates(args.telegram_token, None, 0)
-        update_ids = [
-            update.get("update_id")
-            for update in updates
-            if isinstance(update.get("update_id"), int)
-        ]
-        if update_ids:
-            offset = max(update_ids) + 1
-
+    drain_pending = not args.telegram_replay_updates
     print(
         "Listening for Telegram commands from "
         f"user ids: {sorted(access_policy.allowed_user_ids)}, "
@@ -317,6 +308,18 @@ def run_telegram_listener_unlocked(args: Any, handlers: BotHandlers) -> int:
     poll_timeout_errors = 0
     while True:
         try:
+            # Include the initial backlog drain in the same error and rate-limit
+            # handling as ordinary polling; otherwise a startup 429 exits the bot.
+            if drain_pending:
+                pending_updates = telegram_client.get_updates(args.telegram_token, None, 0)
+                update_ids = [
+                    update.get("update_id")
+                    for update in pending_updates
+                    if isinstance(update.get("update_id"), int)
+                ]
+                if update_ids:
+                    offset = max(update_ids) + 1
+                drain_pending = False
             updates = telegram_client.get_updates(
                 args.telegram_token,
                 offset,
