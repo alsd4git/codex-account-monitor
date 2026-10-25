@@ -780,7 +780,10 @@ def write_scheduled_failure_state(state: dict[str, Any]) -> None:
 
 
 def record_scheduled_result(success: bool) -> tuple[int, bool]:
-    """Persist timer failures and return (streak, should_send_persistent_alert)."""
+    """Persist timer failures and return (streak, alert_still_pending).
+
+    Reaching the alert threshold does not imply successful Telegram delivery.
+    """
     state = read_scheduled_failure_state()
     if success:
         write_scheduled_failure_state({"consecutive_failures": 0, "notified": False})
@@ -788,9 +791,17 @@ def record_scheduled_result(success: bool) -> tuple[int, bool]:
     failures = state["consecutive_failures"] + 1
     should_alert = failures >= 2 and not state["notified"]
     write_scheduled_failure_state(
-        {"consecutive_failures": failures, "notified": state["notified"] or should_alert}
+        {"consecutive_failures": failures, "notified": state["notified"]}
     )
     return failures, should_alert
+
+
+def mark_scheduled_failure_alert_delivered() -> None:
+    """Acknowledge only a successfully sent alert for an active failure streak."""
+    state = read_scheduled_failure_state()
+    if state["consecutive_failures"] >= 2 and not state["notified"]:
+        state["notified"] = True
+        write_scheduled_failure_state(state)
 
 
 def send_persistent_failure_alert(args: argparse.Namespace) -> None:
@@ -800,6 +811,17 @@ def send_persistent_failure_alert(args: argparse.Namespace) -> None:
         "⚠️ Codex ping timer: almeno due esecuzioni consecutive sono fallite. "
         "Controlla journalctl --user -u codex-ping.service.",
     )
+
+
+def deliver_persistent_failure_alert(args: argparse.Namespace) -> bool:
+    """Send a pending alert and persist acknowledgement only on success."""
+    try:
+        send_persistent_failure_alert(args)
+    except (OSError, error.URLError, RuntimeError, json.JSONDecodeError) as exc:
+        print(f"Persistent failure alert could not be delivered: {exc}", file=sys.stderr)
+        return False
+    mark_scheduled_failure_alert_delivered()
+    return True
 
 
 def build_diagnostics_summary() -> str:
@@ -946,59 +968,64 @@ def release_lock(descriptor: int) -> None:
 
 
 def run_report(args: argparse.Namespace, status_only: bool, report_format: str) -> ReportResult:
-    codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
-    before_snapshot = None
-    before_error = None
-    if not status_only:
-        try:
-            before_snapshot = build_account_snapshot(
-                call_codex_app_server(args.rpc_timeout, codex_bin)
-            )
-        except (OSError, RuntimeError) as exc:
-            before_error = str(exc)
-    if status_only:
-        log_path = make_log_path()
-        run = status_only_run(log_path)
-    else:
-        lock_descriptor, _ = acquire_ping_lock()
-        try:
+    log_path: Path | None = None
+    try:
+        codex_bin, binary_warning = resolve_codex_binary_with_warning(args.shell)
+        before_snapshot = None
+        before_error = None
+        if not status_only:
+            try:
+                before_snapshot = build_account_snapshot(
+                    call_codex_app_server(args.rpc_timeout, codex_bin)
+                )
+            except (OSError, RuntimeError) as exc:
+                before_error = str(exc)
+        if status_only:
             log_path = make_log_path()
-            run = run_command(args.command, args.shell, args.command_timeout, log_path)
-        finally:
-            release_lock(lock_descriptor)
-    rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
-    snapshot = build_account_snapshot(rpc_payload)
-    snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
-    window_transition = "unavailable"
-    if not status_only:
-        window_transition = append_ping_observation(
-            log_path, codex_bin, run, before_snapshot, snapshot, before_error
+            run = status_only_run(log_path)
+        else:
+            lock_descriptor, _ = acquire_ping_lock()
+            try:
+                log_path = make_log_path()
+                run = run_command(args.command, args.shell, args.command_timeout, log_path)
+            finally:
+                release_lock(lock_descriptor)
+        rpc_payload = call_codex_app_server(args.rpc_timeout, codex_bin)
+        snapshot = build_account_snapshot(rpc_payload)
+        snapshot = add_reset_credits(snapshot, args.reset_credits_timeout)
+        window_transition = "unavailable"
+        if not status_only:
+            window_transition = append_ping_observation(
+                log_path, codex_bin, run, before_snapshot, snapshot, before_error
+            )
+        alerts = report_formatter.build_alerts(
+            snapshot,
+            args.primary_warn_percent,
+            args.weekly_warn_percent,
+            args.reset_credit_warn_days,
         )
-    alerts = report_formatter.build_alerts(
-        snapshot,
-        args.primary_warn_percent,
-        args.weekly_warn_percent,
-        args.reset_credit_warn_days,
-    )
-    if binary_warning:
-        alerts.insert(0, binary_warning)
-    if not status_only and window_transition == "unavailable" and not snapshot.rate_error:
-        alerts.append(
-            "5h window opening could not be confirmed from the before/after rate-limit probes."
+        if binary_warning:
+            alerts.insert(0, binary_warning)
+        if not status_only and window_transition == "unavailable" and not snapshot.rate_error:
+            alerts.append(
+                "5h window opening could not be confirmed from the before/after rate-limit probes."
+            )
+        summary = report_formatter.build_summary(run, snapshot, report_format, alerts)
+        exit_code = 0 if run.returncode == 0 else run.returncode
+        return ReportResult(
+            summary,
+            log_path,
+            exit_code,
+            run,
+            snapshot,
+            alerts,
+            before_snapshot,
+            window_transition,
         )
-    summary = report_formatter.build_summary(run, snapshot, report_format, alerts)
-    exit_code = 0 if run.returncode == 0 else run.returncode
-    return ReportResult(
-        summary,
-        log_path,
-        exit_code,
-        run,
-        snapshot,
-        alerts,
-        before_snapshot,
-        window_transition,
-    )
-
+    except Exception:
+        if log_path is not None:
+            cleanup_log(log_path, args.keep_log)
+        raise
 
 def cleanup_log(log_path: Path, keep_log: bool) -> None:
     if keep_log:
@@ -1081,13 +1108,7 @@ def main() -> int:
             _, persistent_alert = record_scheduled_result(False)
         print(f"Codex report failed: {exc}", file=sys.stderr)
         if persistent_alert and args.telegram_token and args.telegram_chat_id:
-            try:
-                send_persistent_failure_alert(args)
-            except (OSError, error.URLError, RuntimeError, json.JSONDecodeError) as alert_error:
-                print(
-                    f"Persistent failure alert could not be delivered: {alert_error}",
-                    file=sys.stderr,
-                )
+            deliver_persistent_failure_alert(args)
         return 1
 
     if args.json:
@@ -1122,10 +1143,7 @@ def main() -> int:
     if args.scheduled:
         _, persistent_alert = record_scheduled_result(success)
     if persistent_alert and telegram_enabled:
-        try:
-            send_persistent_failure_alert(args)
-        except (OSError, error.URLError, RuntimeError, json.JSONDecodeError) as exc:
-            print(f"Persistent failure alert could not be delivered: {exc}", file=sys.stderr)
+        deliver_persistent_failure_alert(args)
 
     return 1 if delivery_failed else result.exit_code
 
