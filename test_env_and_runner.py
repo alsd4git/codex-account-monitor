@@ -11,8 +11,8 @@ import time
 import unittest
 from contextlib import redirect_stderr
 from io import StringIO
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import codex_ping_report as report
