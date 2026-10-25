@@ -237,7 +237,6 @@ class TelegramBotTest(unittest.TestCase):
         send_report.assert_not_called()
 
 
-
 class TelegramPollingTest(unittest.TestCase):
     def listener_args(self, **overrides):
         values = {
@@ -259,9 +258,7 @@ class TelegramPollingTest(unittest.TestCase):
             ) as updates,
             mock.patch.object(telegram_bot.time, "sleep") as sleep,
         ):
-            result = telegram_bot.run_telegram_listener_unlocked(
-                self.listener_args(), handlers()
-            )
+            result = telegram_bot.run_telegram_listener_unlocked(self.listener_args(), handlers())
         self.assertEqual(result, 0)
         self.assertEqual(updates.call_count, 2)
         return sleep
