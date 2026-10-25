@@ -307,6 +307,33 @@ class TelegramPollingTest(unittest.TestCase):
         updates.assert_called_once()
         sleep.assert_not_called()
 
+    def test_initial_update_drain_honors_rate_limit_before_processing(self) -> None:
+        failure = TelegramApiError(
+            "getUpdates", "Too Many Requests", error_code=429, retry_after=17
+        )
+        with (
+            mock.patch.object(
+                telegram_client,
+                "get_updates",
+                side_effect=[failure, [{"update_id": 41}], KeyboardInterrupt()],
+            ) as updates,
+            mock.patch.object(telegram_bot.time, "sleep") as sleep,
+        ):
+            result = telegram_bot.run_telegram_listener_unlocked(
+                self.listener_args(telegram_replay_updates=False), handlers()
+            )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            updates.call_args_list,
+            [
+                mock.call("TOKEN", None, 0),
+                mock.call("TOKEN", None, 0),
+                mock.call("TOKEN", 42, 30),
+            ],
+        )
+        sleep.assert_called_once_with(17)
+
     def test_regular_polling_error_keeps_short_backoff(self) -> None:
         sleep = self.run_poll(RuntimeError("Temporary proxy error"))
         sleep.assert_called_once_with(telegram_bot.POLL_FAILURE_BACKOFF_SECONDS)
