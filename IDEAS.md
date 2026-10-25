@@ -18,11 +18,12 @@ Possibili miglioramenti, da valutare solo se portano un beneficio concreto:
 
 - pulsanti inline per aggiornare uno stato o aprire i dettagli;
 - conferma esplicita per azioni distruttive come il restart di remote-control;
-- esposizione di `retry_after` nel package `telegram-bot-core` per gestire meglio eventuali rate limit API;
 - eventuale cooldown per comandi costosi se il bot viene usato da piu' utenti.
 
-I callback inline richiederebbero prima il supporto a `callback_query` in
-`telegram-bot-core`; oggi il core richiede solo update di tipo `message`.
+`telegram-bot-core v0.2.0` supporta già `callback_query`, tastiere inline e
+`retry_after`. Il monitor usa `retry_after` per invii e polling; i callback
+rimangono volutamente opt-in e non sono ancora abilitati nel listener.
+I pulsanti elencati sopra sono quindi una scelta UX, non un blocco del core.
 
 ### Packaging
 
