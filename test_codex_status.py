@@ -185,8 +185,6 @@ class CodexStatusTest(unittest.TestCase):
         self.assertNotIn("secret", str(request_arg.full_url))
 
     def test_reset_credit_redirect_is_rejected_before_followup_request(self) -> None:
-        from urllib import error
-
         handler = codex_status._NoAuthenticatedRedirects()
         original = codex_status.request.Request(
             "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
@@ -203,11 +201,13 @@ class CodexStatusTest(unittest.TestCase):
                         original, None, 302, "Found", {"Location": target}, target
                     )
                 )
-                with self.assertRaises(error.HTTPError) as caught:
+                # HTTPRedirectHandler itself returns None; the opener's default
+                # error handler is responsible for raising the final HTTPError.
+                self.assertIsNone(
                     handler.http_error_302(
                         original, io.BytesIO(b""), 302, "Found", {"Location": target}
                     )
-                self.assertEqual(caught.exception.code, 302)
+                )
 
     def test_reset_credit_http_redirect_remains_best_effort_unavailable(self) -> None:
         from urllib import error
