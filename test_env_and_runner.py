@@ -200,9 +200,16 @@ class EnvironmentTest(unittest.TestCase):
 
     def test_alert_raised_on_failed_report_retries_later(self) -> None:
         args = SimpleNamespace(
-            doctor=False, sync_telegram_commands=False, listen=False,
-            telegram_token="fake", telegram_chat_id="1", log_retention_days=14,
-            scheduled=True, dry_run=False, status_only=True, report_format="minimal",
+            doctor=False,
+            sync_telegram_commands=False,
+            listen=False,
+            telegram_token="fake",
+            telegram_chat_id="1",
+            log_retention_days=14,
+            scheduled=True,
+            dry_run=False,
+            status_only=True,
+            report_format="minimal",
         )
         with (
             tempfile.TemporaryDirectory() as state_dir,
@@ -225,9 +232,16 @@ class EnvironmentTest(unittest.TestCase):
 
     def test_alert_after_regular_delivery_failure_is_acknowledged(self) -> None:
         args = SimpleNamespace(
-            doctor=False, sync_telegram_commands=False, listen=False,
-            telegram_token="fake", telegram_chat_id="1", log_retention_days=14,
-            scheduled=True, dry_run=False, status_only=True, report_format="minimal",
+            doctor=False,
+            sync_telegram_commands=False,
+            listen=False,
+            telegram_token="fake",
+            telegram_chat_id="1",
+            log_retention_days=14,
+            scheduled=True,
+            dry_run=False,
+            status_only=True,
+            report_format="minimal",
             json=False,
         )
         result = SimpleNamespace(exit_code=0, log_path=Path("mock.log"), summary="status")
@@ -262,12 +276,14 @@ class CommandRunnerTest(unittest.TestCase):
                 args = SimpleNamespace(shell="bash", rpc_timeout=1, keep_log=keep_log)
                 with (
                     mock.patch.object(
-                        report, "resolve_codex_binary_with_warning",
+                        report,
+                        "resolve_codex_binary_with_warning",
                         return_value=("/usr/bin/codex", None),
                     ),
                     mock.patch.object(report, "make_log_path", return_value=log_path),
                     mock.patch.object(
-                        report, "call_codex_app_server",
+                        report,
+                        "call_codex_app_server",
                         side_effect=RuntimeError("RPC unavailable"),
                     ),
                 ):
@@ -280,7 +296,10 @@ class CommandRunnerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / "partial.log"
             args = SimpleNamespace(
-                shell="bash", rpc_timeout=1, command="unused", command_timeout=1,
+                shell="bash",
+                rpc_timeout=1,
+                command="unused",
+                command_timeout=1,
                 keep_log=False,
             )
 
