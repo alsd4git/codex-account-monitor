@@ -312,6 +312,5 @@ class TelegramPollingTest(unittest.TestCase):
         sleep.assert_called_once_with(telegram_bot.POLL_FAILURE_BACKOFF_SECONDS)
 
 
-
 if __name__ == "__main__":
     unittest.main()
