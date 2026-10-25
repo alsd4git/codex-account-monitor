@@ -790,9 +790,7 @@ def record_scheduled_result(success: bool) -> tuple[int, bool]:
         return 0, False
     failures = state["consecutive_failures"] + 1
     should_alert = failures >= 2 and not state["notified"]
-    write_scheduled_failure_state(
-        {"consecutive_failures": failures, "notified": state["notified"]}
-    )
+    write_scheduled_failure_state({"consecutive_failures": failures, "notified": state["notified"]})
     return failures, should_alert
 
 
@@ -1026,6 +1024,7 @@ def run_report(args: argparse.Namespace, status_only: bool, report_format: str) 
         if log_path is not None:
             cleanup_log(log_path, args.keep_log)
         raise
+
 
 def cleanup_log(log_path: Path, keep_log: bool) -> None:
     if keep_log:
