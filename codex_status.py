@@ -254,6 +254,13 @@ def parse_reset_credits(payload: dict[str, Any]) -> CodexRateLimitResetCredits:
     )
 
 
+class _NoAuthenticatedRedirects(request.HTTPRedirectHandler):
+    """Do not forward Codex bearer credentials to redirected endpoints."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def fetch_reset_credits(timeout: int) -> CodexRateLimitResetCredits:
     tokens = load_codex_auth_tokens()
     endpoint = os.environ.get("CODEX_RESET_CREDITS_URL", CODEX_RESET_CREDITS_URL).strip()
@@ -269,7 +276,9 @@ def fetch_reset_credits(timeout: int) -> CodexRateLimitResetCredits:
             "originator": "Codex Desktop",
         },
     )
-    with request.urlopen(req, timeout=timeout) as resp:
+    # urllib forwards ordinary request headers on redirects; keep bearer tokens
+    # on the original, validated endpoint only.
+    with request.build_opener(_NoAuthenticatedRedirects()).open(req, timeout=timeout) as resp:
         body = resp.read().decode("utf-8", errors="replace")
     payload = json.loads(body)
     if not isinstance(payload, dict):
