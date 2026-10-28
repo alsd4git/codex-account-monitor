@@ -7,9 +7,10 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from telegram_bot_core import TelegramAccessPolicy
+from telegram_bot_core import TelegramAccessPolicy, TelegramApiError
 
 import telegram_bot
 import telegram_client
@@ -234,6 +235,108 @@ class TelegramBotTest(unittest.TestCase):
 
         send_message.assert_called_once()
         send_report.assert_not_called()
+
+
+class TelegramPollingTest(unittest.TestCase):
+    def listener_args(self, **overrides):
+        values = {
+            "telegram_token": "TOKEN",
+            "telegram_allowed_user_ids": "1",
+            "telegram_allowed_chat_ids": "10",
+            "telegram_chat_id": "10",
+            "telegram_replay_updates": True,
+            "telegram_poll_timeout": 30,
+            "listen_once": False,
+        }
+        values.update(overrides)
+        return SimpleNamespace(**values)
+
+    def run_poll(self, failure: Exception):
+        with (
+            mock.patch.object(
+                telegram_client, "get_updates", side_effect=[failure, KeyboardInterrupt()]
+            ) as updates,
+            mock.patch.object(telegram_bot.time, "sleep") as sleep,
+        ):
+            result = telegram_bot.run_telegram_listener_unlocked(self.listener_args(), handlers())
+        self.assertEqual(result, 0)
+        self.assertEqual(updates.call_count, 2)
+        return sleep
+
+    def test_polling_429_uses_telegram_retry_after(self) -> None:
+        failure = TelegramApiError(
+            "getUpdates", "Too Many Requests", error_code=429, retry_after=12
+        )
+        sleep = self.run_poll(failure)
+        sleep.assert_called_once_with(12)
+
+    def test_polling_429_without_retry_after_uses_minimum_backoff(self) -> None:
+        failure = TelegramApiError("getUpdates", "Too Many Requests", error_code=429)
+        sleep = self.run_poll(failure)
+        sleep.assert_called_once_with(telegram_bot.POLL_FAILURE_BACKOFF_SECONDS)
+
+    def test_large_polling_flood_wait_is_split_into_bounded_intervals(self) -> None:
+        with mock.patch.object(telegram_bot.time, "sleep") as sleep:
+            waited = telegram_bot.sleep_poll_rate_limit(
+                telegram_bot.MAX_POLL_SLEEP_SECONDS * 2 + 17
+            )
+
+        self.assertEqual(waited, telegram_bot.MAX_POLL_SLEEP_SECONDS * 2 + 17)
+        self.assertEqual(
+            sleep.call_args_list,
+            [
+                mock.call(telegram_bot.MAX_POLL_SLEEP_SECONDS),
+                mock.call(telegram_bot.MAX_POLL_SLEEP_SECONDS),
+                mock.call(17),
+            ],
+        )
+
+    def test_listen_once_does_not_sleep_or_retry_after_rate_limit(self) -> None:
+        failure = TelegramApiError(
+            "getUpdates", "Too Many Requests", error_code=429, retry_after=60
+        )
+        with (
+            mock.patch.object(telegram_client, "get_updates", side_effect=failure) as updates,
+            mock.patch.object(telegram_bot.time, "sleep") as sleep,
+        ):
+            result = telegram_bot.run_telegram_listener_unlocked(
+                self.listener_args(listen_once=True), handlers()
+            )
+
+        self.assertEqual(result, 0)
+        updates.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_initial_update_drain_honors_rate_limit_before_processing(self) -> None:
+        failure = TelegramApiError(
+            "getUpdates", "Too Many Requests", error_code=429, retry_after=17
+        )
+        with (
+            mock.patch.object(
+                telegram_client,
+                "get_updates",
+                side_effect=[failure, [{"update_id": 41}], KeyboardInterrupt()],
+            ) as updates,
+            mock.patch.object(telegram_bot.time, "sleep") as sleep,
+        ):
+            result = telegram_bot.run_telegram_listener_unlocked(
+                self.listener_args(telegram_replay_updates=False), handlers()
+            )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            updates.call_args_list,
+            [
+                mock.call("TOKEN", None, 0),
+                mock.call("TOKEN", None, 0),
+                mock.call("TOKEN", 42, 30),
+            ],
+        )
+        sleep.assert_called_once_with(17)
+
+    def test_regular_polling_error_keeps_short_backoff(self) -> None:
+        sleep = self.run_poll(RuntimeError("Temporary proxy error"))
+        sleep.assert_called_once_with(telegram_bot.POLL_FAILURE_BACKOFF_SECONDS)
 
 
 if __name__ == "__main__":

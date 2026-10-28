@@ -12,6 +12,7 @@ import unittest
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import codex_ping_report as report
@@ -150,19 +151,180 @@ class EnvironmentTest(unittest.TestCase):
                 report.acquire_ping_lock()
             report.release_lock(descriptor)
 
-    def test_scheduled_failure_state_alerts_once_per_streak(self) -> None:
+    def test_scheduled_failure_state_alerts_once_per_delivered_streak(self) -> None:
         with (
             tempfile.TemporaryDirectory() as state_dir,
             mock.patch.dict(os.environ, {"XDG_STATE_HOME": state_dir}, clear=False),
         ):
             self.assertEqual(report.record_scheduled_result(False), (1, False))
             self.assertEqual(report.record_scheduled_result(False), (2, True))
-            self.assertEqual(report.record_scheduled_result(False), (3, False))
+            self.assertEqual(report.record_scheduled_result(False), (3, True))
+            self.assertFalse(report.read_scheduled_failure_state()["notified"])
+            report.mark_scheduled_failure_alert_delivered()
+            self.assertTrue(report.read_scheduled_failure_state()["notified"])
+            self.assertEqual(report.record_scheduled_result(False), (4, False))
             self.assertEqual(report.record_scheduled_result(True), (0, False))
             self.assertEqual(report.read_scheduled_failure_state()["consecutive_failures"], 0)
+            self.assertFalse(report.read_scheduled_failure_state()["notified"])
+
+    def test_pending_alert_retries_after_telegram_failure(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as state_dir,
+            mock.patch.dict(os.environ, {"XDG_STATE_HOME": state_dir}, clear=False),
+            mock.patch.object(
+                report, "send_persistent_failure_alert", side_effect=OSError("offline")
+            ) as send,
+            redirect_stderr(StringIO()),
+        ):
+            self.assertEqual(report.record_scheduled_result(False), (1, False))
+            self.assertEqual(report.record_scheduled_result(False), (2, True))
+            self.assertFalse(report.deliver_persistent_failure_alert(SimpleNamespace()))
+            self.assertEqual(report.record_scheduled_result(False), (3, True))
+            self.assertFalse(report.read_scheduled_failure_state()["notified"])
+
+        send.assert_called_once()
+
+    def test_successful_alert_delivery_is_acknowledged_once(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as state_dir,
+            mock.patch.dict(os.environ, {"XDG_STATE_HOME": state_dir}, clear=False),
+            mock.patch.object(report, "send_persistent_failure_alert") as send,
+        ):
+            report.record_scheduled_result(False)
+            report.record_scheduled_result(False)
+            self.assertTrue(report.deliver_persistent_failure_alert(SimpleNamespace()))
+            self.assertTrue(report.read_scheduled_failure_state()["notified"])
+            self.assertEqual(report.record_scheduled_result(False), (3, False))
+
+        send.assert_called_once()
+
+    def test_alert_raised_on_failed_report_retries_later(self) -> None:
+        args = SimpleNamespace(
+            doctor=False,
+            sync_telegram_commands=False,
+            listen=False,
+            telegram_token="fake",
+            telegram_chat_id="1",
+            log_retention_days=14,
+            scheduled=True,
+            dry_run=False,
+            status_only=True,
+            report_format="minimal",
+        )
+        with (
+            tempfile.TemporaryDirectory() as state_dir,
+            mock.patch.dict(os.environ, {"XDG_STATE_HOME": state_dir}, clear=False),
+            mock.patch.object(report, "load_local_env"),
+            mock.patch.object(report, "parse_args", return_value=args),
+            mock.patch.object(report, "cleanup_expired_logs"),
+            mock.patch.object(report, "run_report", side_effect=RuntimeError("RPC unavailable")),
+            mock.patch.object(
+                report, "send_persistent_failure_alert", side_effect=OSError("offline")
+            ) as send,
+            redirect_stderr(StringIO()),
+        ):
+            self.assertEqual(report.main(), 1)
+            self.assertEqual(report.main(), 1)
+            self.assertEqual(report.main(), 1)
+            self.assertEqual(send.call_count, 2)
+            self.assertEqual(report.read_scheduled_failure_state()["consecutive_failures"], 3)
+            self.assertFalse(report.read_scheduled_failure_state()["notified"])
+
+    def test_alert_after_regular_delivery_failure_is_acknowledged(self) -> None:
+        args = SimpleNamespace(
+            doctor=False,
+            sync_telegram_commands=False,
+            listen=False,
+            telegram_token="fake",
+            telegram_chat_id="1",
+            log_retention_days=14,
+            scheduled=True,
+            dry_run=False,
+            status_only=True,
+            report_format="minimal",
+            keep_log=False,
+            json=False,
+        )
+        result = SimpleNamespace(exit_code=0, log_path=Path("mock.log"), summary="status")
+        with (
+            tempfile.TemporaryDirectory() as state_dir,
+            mock.patch.dict(os.environ, {"XDG_STATE_HOME": state_dir}, clear=False),
+            mock.patch.object(report, "load_local_env"),
+            mock.patch.object(report, "parse_args", return_value=args),
+            mock.patch.object(report, "cleanup_expired_logs"),
+            mock.patch.object(report, "run_report", return_value=result),
+            mock.patch.object(report, "finalize_log"),
+            mock.patch.object(
+                report.telegram_client, "send_report", side_effect=OSError("offline")
+            ),
+            mock.patch.object(report, "send_persistent_failure_alert") as send,
+            redirect_stderr(StringIO()),
+        ):
+            self.assertEqual(report.main(), 1)
+            self.assertEqual(report.main(), 1)
+            self.assertEqual(report.main(), 1)
+            self.assertTrue(report.read_scheduled_failure_state()["notified"])
+            self.assertEqual(report.read_scheduled_failure_state()["consecutive_failures"], 3)
+
+        send.assert_called_once()
 
 
 class CommandRunnerTest(unittest.TestCase):
+    def test_failed_status_report_cleans_partial_log_unless_retained(self) -> None:
+        for keep_log in (False, True):
+            with self.subTest(keep_log=keep_log), tempfile.TemporaryDirectory() as directory:
+                log_path = Path(directory) / "partial.log"
+                args = SimpleNamespace(shell="bash", rpc_timeout=1, keep_log=keep_log)
+                with (
+                    mock.patch.object(
+                        report,
+                        "resolve_codex_binary_with_warning",
+                        return_value=("/usr/bin/codex", None),
+                    ),
+                    mock.patch.object(report, "make_log_path", return_value=log_path),
+                    mock.patch.object(
+                        report,
+                        "call_codex_app_server",
+                        side_effect=RuntimeError("RPC unavailable"),
+                    ),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "RPC unavailable"):
+                        report.run_report(args, status_only=True, report_format="minimal")
+
+                self.assertEqual(log_path.exists(), keep_log)
+
+    def test_failed_ping_report_cleans_partial_log(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "partial.log"
+            args = SimpleNamespace(
+                shell="bash",
+                rpc_timeout=1,
+                command="unused",
+                command_timeout=1,
+                keep_log=False,
+            )
+
+            def fake_run(*_args):
+                log_path.write_text("partial results", encoding="utf-8")
+                return mock.Mock()
+
+            with (
+                mock.patch.object(
+                    report,
+                    "resolve_codex_binary_with_warning",
+                    return_value=("/usr/bin/codex", None),
+                ),
+                mock.patch.object(report, "make_log_path", return_value=log_path),
+                mock.patch.object(report, "call_codex_app_server", side_effect=RuntimeError("RPC")),
+                mock.patch.object(report, "acquire_ping_lock", return_value=(123, log_path)),
+                mock.patch.object(report, "release_lock"),
+                mock.patch.object(report, "run_command", side_effect=fake_run),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "RPC"):
+                    report.run_report(args, status_only=False, report_format="minimal")
+
+            self.assertFalse(log_path.exists())
+
     def test_run_command_captures_output_and_log(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / "run.log"

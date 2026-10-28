@@ -294,7 +294,10 @@ se il server richiede un'attesa più lunga, l'invio fallisce subito senza
 ritentare prematuramente e senza bloccare a lungo il listener. Negli altri
 casi il backoff rimane breve (1 e 2 secondi). I messaggi oltre il limite
 Telegram di 4096 caratteri vengono divisi automaticamente senza perdere
-contenuto. Le nuove callback e inline keyboard del core restano disabilitate:
+contenuto. Anche il polling `getUpdates` rispetta `retry_after` sui 429
+strutturati (minimo 5 secondi, attese lunghe suddivise in intervalli fino
+a 300 secondi); il semplice `--listen-once` non rimane in attesa dopo un errore.
+Le callback e inline keyboard del core restano disabilitate:
 il listener continua a ricevere soltanto gli aggiornamenti di tipo `message`.
 Per una prova veloce:
 
@@ -400,7 +403,7 @@ I reset manuali settimanali non sono esposti dal protocollo `codex app-server` d
 https://chatgpt.com/backend-api/wham/rate-limit-reset-credits
 ```
 
-Per autenticarsi usa `~/.codex/auth.json` e invia solo gli header richiesti da Codex Desktop. Il token non viene stampato nei report o nei log. Se l'endpoint cambia, non risponde o il token e' scaduto, il report continua comunque a mostrare login, crediti e rate limits.
+Per autenticarsi usa `~/.codex/auth.json` e invia solo gli header richiesti da Codex Desktop. Il token non viene stampato nei report o nei log. **I redirect HTTP sono rifiutati** per questa richiesta autenticata: le credenziali non vengono inoltrate automaticamente ad altre destinazioni. Se l'endpoint cambia, non risponde o il token e' scaduto, il report continua comunque a mostrare login, crediti e rate limits.
 Il parser accetta inoltre i payload nudi e le envelope `data`/`result` osservate
 nelle diverse superfici Codex. Il report JSON espone `compatibility_warnings`
 quando deve usare una forma alternativa o incontra una forma sconosciuta.
@@ -426,6 +429,15 @@ uv run python -m compileall -q .
 uv run python -m unittest discover -v
 uv run codex_ping_report.py --status-only --dry-run
 ```
+
+## Affidabilità e log
+
+Gli alert per almeno due ping programmati falliti consecutivamente vengono
+considerati notificati **solo dopo la consegna Telegram riuscita**: se
+l'invio fallisce o Telegram non è configurato, un errore programmato successivo
+ritenterà l'avviso. Un ping programmato riuscito azzera la serie di errori.
+Se la costruzione del report fallisce dopo la creazione del log temporaneo,
+il file viene rimosso salvo `--keep-log`, che ne permette l'analisi manuale.
 
 ## Security
 

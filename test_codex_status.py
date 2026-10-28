@@ -161,11 +161,7 @@ class CodexStatusTest(unittest.TestCase):
                 "load_codex_auth_tokens",
                 return_value={"access_token": "secret", "account_id": "acct"},
             ),
-            mock.patch.object(
-                codex_status.request,
-                "urlopen",
-                return_value=Response(payload),
-            ) as urlopen,
+            mock.patch.object(codex_status.request, "build_opener") as build_opener,
             mock.patch.dict(
                 os.environ,
                 {
@@ -174,12 +170,68 @@ class CodexStatusTest(unittest.TestCase):
                 },
             ),
         ):
+            build_opener.return_value.open.return_value = Response(payload)
             parsed = codex_status.fetch_reset_credits(4)
 
         self.assertEqual(parsed.available_count, 1)
-        request_arg = urlopen.call_args.args[0]
+        handler = build_opener.call_args.args[0]
+        self.assertIsInstance(handler, codex_status._NoAuthenticatedRedirects)
+        opened = build_opener.return_value.open
+        opened.assert_called_once()
+        request_arg = opened.call_args.args[0]
+        self.assertEqual(opened.call_args.kwargs["timeout"], 4)
         self.assertEqual(request_arg.full_url, "https://example.test/reset")
+        self.assertEqual(request_arg.get_header("Authorization"), "Bearer secret")
         self.assertNotIn("secret", str(request_arg.full_url))
+
+    def test_reset_credit_redirect_is_rejected_before_followup_request(self) -> None:
+        handler = codex_status._NoAuthenticatedRedirects()
+        original = codex_status.request.Request(
+            "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+            headers={"Authorization": "Bearer mock-secret", "ChatGPT-Account-ID": "acct"},
+        )
+        for target in (
+            "https://untrusted.example/collect",
+            "http://untrusted.example/collect",
+            "https://chatgpt.com/somewhere-else",
+        ):
+            with self.subTest(target=target):
+                self.assertIsNone(
+                    handler.redirect_request(
+                        original, None, 302, "Found", {"Location": target}, target
+                    )
+                )
+                # HTTPRedirectHandler itself returns None; the opener's default
+                # error handler is responsible for raising the final HTTPError.
+                self.assertIsNone(
+                    handler.http_error_302(
+                        original, io.BytesIO(b""), 302, "Found", {"Location": target}
+                    )
+                )
+
+    def test_reset_credit_http_redirect_remains_best_effort_unavailable(self) -> None:
+        from urllib import error
+
+        redirect = error.HTTPError(
+            "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+            302,
+            "Found",
+            {"Location": "https://untrusted.example/collect"},
+            io.BytesIO(b""),
+        )
+        with (
+            mock.patch.object(
+                codex_status,
+                "load_codex_auth_tokens",
+                return_value={"access_token": "mock-secret", "account_id": "acct"},
+            ),
+            mock.patch.object(codex_status.request, "build_opener") as build_opener,
+        ):
+            build_opener.return_value.open.side_effect = redirect
+            with self.assertRaises(error.HTTPError):
+                codex_status.fetch_reset_credits(4)
+
+        build_opener.return_value.open.assert_called_once()
 
     def test_fetch_reset_credits_rejects_an_untrusted_override(self) -> None:
         with mock.patch.dict(
