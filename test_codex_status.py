@@ -232,6 +232,7 @@ class CodexStatusTest(unittest.TestCase):
                 codex_status.fetch_reset_credits(4)
 
         build_opener.return_value.open.assert_called_once()
+        self.assertTrue(redirect.closed)
 
     def test_fetch_reset_credits_rejects_an_untrusted_override(self) -> None:
         with mock.patch.dict(

@@ -227,6 +227,7 @@ class TelegramClientTest(unittest.TestCase):
 
                 self.assertEqual(post_json.call_count, 2)
                 sleep.assert_called_once_with(1)
+                self.assertTrue(http_error.closed)
 
     def test_full_report_document_429_uses_same_retry_policy(self) -> None:
         rate_limit = TelegramApiError(
