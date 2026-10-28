@@ -110,6 +110,11 @@ class CodexPingHelpersTest(unittest.TestCase):
     def test_diagnostics_reports_unit_schedule_and_failure_streak(self) -> None:
         with (
             mock.patch.object(app, "systemd_user_service_status", return_value="✅ service"),
+            mock.patch.object(app, "optional_service_status", return_value="✅ optional service"),
+            mock.patch.object(
+                app, "build_kittylitter_health_summary", return_value="✅ Kittylitter"
+            ),
+            mock.patch.object(app, "build_t3_connect_health_summary", return_value="T3\n✅ T3"),
             mock.patch.object(
                 app, "systemd_user_property", side_effect=["tomorrow", "yesterday", "success"]
             ),

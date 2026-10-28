@@ -41,6 +41,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib import error
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 import report_format as report_formatter
@@ -688,19 +689,36 @@ def build_services_summary() -> str:
             systemd_user_service_status(CODEX_PING_BOT_SERVICE),
             systemd_user_service_status(CODEX_PING_TIMER),
             systemd_user_service_status(CODEX_REMOTE_CONTROL_SERVICE),
-            systemd_user_service_status(KITTYLITTER_SERVICE),
-            systemd_user_service_status(T3_CODE_SERVICE),
+            optional_service_status(KITTYLITTER_SERVICE),
+            optional_service_status(T3_CODE_SERVICE),
         ]
     )
 
 
+def optional_service_status(service_name: str) -> str:
+    if systemd_user_property(service_name, "LoadState") == "not-found":
+        return f"ℹ️ {service_name}: non installato (opzionale)"
+    return systemd_user_service_status(service_name)
+
+
 def _probe_json_endpoint(url: str, expected_service: str | None = None) -> bool:
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": "curl/8.0"})
     try:
+        parsed = urlsplit(url)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            return False
+        request = Request(url, headers={"Accept": "application/json", "User-Agent": "curl/8.0"})
         with urlopen(request, timeout=5) as response:
             if response.status != 200:
                 return False
             payload = json.loads(response.read())
+    except error.HTTPError as exc:
+        exc.close()
+        return False
     except (OSError, error.URLError, TimeoutError, ValueError):
         return False
     if not isinstance(payload, dict):
@@ -711,7 +729,11 @@ def _probe_json_endpoint(url: str, expected_service: str | None = None) -> bool:
 
 
 def build_t3_connect_health_summary() -> str:
-    local_ok = _probe_json_endpoint(T3_LOCAL_ENVIRONMENT_URL)
+    service_status = optional_service_status(T3_CODE_SERVICE)
+    environment_url = os.environ.get("CODEX_T3_ENVIRONMENT_URL", "").strip()
+    if "non installato (opzionale)" in service_status and not environment_url:
+        return f"🔌 T3 Connect\n{service_status}\nℹ️ Probe T3 saltati."
+    local_ok = _probe_json_endpoint(environment_url or T3_LOCAL_ENVIRONMENT_URL)
     relay_ok = _probe_json_endpoint(T3_RELAY_HEALTH_URL, expected_service="relay")
     local_label = (
         "✅ endpoint ambiente locale: HTTP 200"
@@ -722,7 +744,7 @@ def build_t3_connect_health_summary() -> str:
     return "\n".join(
         [
             "🔌 T3 Connect",
-            systemd_user_service_status(T3_CODE_SERVICE),
+            service_status,
             local_label,
             relay_label,
             "ℹ️ Il relay health non verifica il tunnel autenticato di questo ambiente.",
@@ -742,7 +764,7 @@ def build_kittylitter_health_summary() -> str:
             timeout=10,
         )
     except FileNotFoundError:
-        return "❌ Kittylitter probe: comando non trovato"
+        return "ℹ️ Kittylitter probe: comando non installato (opzionale)"
     except subprocess.TimeoutExpired:
         return "❌ Kittylitter probe: timeout"
     if result.returncode == 0:
@@ -832,7 +854,7 @@ def build_diagnostics_summary() -> str:
             systemd_user_service_status(CODEX_PING_BOT_SERVICE),
             systemd_user_service_status(CODEX_PING_TIMER),
             systemd_user_service_status(CODEX_REMOTE_CONTROL_SERVICE),
-            systemd_user_service_status(KITTYLITTER_SERVICE),
+            optional_service_status(KITTYLITTER_SERVICE),
             build_kittylitter_health_summary(),
             *build_t3_connect_health_summary().splitlines()[1:],
             f"{linger_icon} Linger utente: {linger}",

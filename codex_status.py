@@ -278,8 +278,12 @@ def fetch_reset_credits(timeout: int) -> CodexRateLimitResetCredits:
     )
     # urllib forwards ordinary request headers on redirects; keep bearer tokens
     # on the original, validated endpoint only.
-    with request.build_opener(_NoAuthenticatedRedirects()).open(req, timeout=timeout) as resp:
-        body = resp.read().decode("utf-8", errors="replace")
+    try:
+        with request.build_opener(_NoAuthenticatedRedirects()).open(req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+    except error.HTTPError as exc:
+        exc.close()
+        raise
     payload = json.loads(body)
     if not isinstance(payload, dict):
         raise RuntimeError("Codex reset-credit endpoint returned a non-object payload")

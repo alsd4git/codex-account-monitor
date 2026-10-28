@@ -54,6 +54,8 @@ def retry_delivery(operation: Any) -> Any:
                     if exc.retry_after > MAX_TELEGRAM_RETRY_AFTER_SECONDS:
                         raise
                     delay = max(delay, exc.retry_after)
+            if isinstance(exc, error.HTTPError):
+                exc.close()
             time.sleep(delay)
 
 

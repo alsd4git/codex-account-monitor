@@ -34,9 +34,9 @@ necessario per il funzionamento attuale.
 
 ### Scheduling
 
-I timer correnti coprono sia i ping fissi sia il watcher settimanale. Un
-ulteriore ping fisso (per esempio alle `13:00`) resta configurabile tramite
-`install_systemd_ping_timer.py --time ...`, ma non e' parte del default.
+I timer correnti coprono i ping fissi alle `08:00`, `13:05`, `18:10` e il
+watcher settimanale. Orari diversi restano configurabili tramite
+`install_systemd_ping_timer.py --time ...`.
 
 ## Note sui costi del ping
 
