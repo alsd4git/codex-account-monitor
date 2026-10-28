@@ -4,6 +4,7 @@
 .env.*
 !.env.example
 .venv/
+.venv*/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -13,3 +14,8 @@ htmlcov/
 dist/
 build/
 *.log
+/auth.json
+/logs/
+/state/
+/sessions/
+gitleaks-report.*
