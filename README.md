@@ -1,6 +1,6 @@
 # Codex Account Monitor
 
-Template minimale in Python per:
+Monitor Python per:
 
 1. eseguire un ping Codex a basso costo dentro una shell Bash;
 2. salvare stdout/stderr in un log temporaneo;
@@ -11,10 +11,36 @@ Template minimale in Python per:
 
 ## Requisiti
 
+Per privacy degli output e segnalazioni di vulnerabilita', leggi
+[SECURITY.md](SECURITY.md). Licenze esterne in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); verifiche per la pubblicazione
+in [docs/PUBLICATION_AUDIT.md](docs/PUBLICATION_AUDIT.md).
+
+- Python 3.10 o successivo e [uv](https://docs.astral.sh/uv/getting-started/installation/).
 - `codex` disponibile in PATH.
+- Un account Codex autenticato per leggere i limiti ed eseguire il ping.
+- Linux o macOS con Bash e supporto Python `fcntl`; Windows nativo non e' supportato. Le unit systemd richiedono Linux.
 - Telegram è opzionale; se configuri `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`, il report viene spedito anche in chat.
 - Il bot riusa sempre la stessa chat: non crea una chat nuova a ogni run.
 - Il log temporaneo viene cancellato localmente a fine run, a meno di `--keep-log`.
+
+## Primo avvio
+
+```bash
+git clone https://github.com/alsd4git/codex-account-monitor.git
+cd codex-account-monitor
+uv sync --locked
+uv run codex_ping_report.py --help
+```
+
+Il comando `--help` non accede all'account e non invia messaggi. La repo e la
+dipendenza Telegram devono essere accessibili a chi esegue il clone; la
+dipendenza `telegram-bot-core` e' pubblica, MIT e bloccata in `uv.lock`.
+Il file `.env` e' opzionale. Configuralo come segue solo se vuoi Telegram o
+modificare i default. Per la prima lettura reale usa
+`uv run codex_ping_report.py --status-only --dry-run`; legge l'account senza
+eseguire un ping. Un semplice `--dry-run` esegue invece il ping e puo' consumare
+usage.
 
 ## Env Locale
 
@@ -106,7 +132,7 @@ uv run codex_ping_report.py --status-only --dry-run --json
 Nota operativa:
 
 - `--status-only` non lancia `codex exec`, quindi non apre la finestra delle 5h.
-- Senza `--status-only`, il ping reale apre/aggiorna la finestra delle 5h.
+- Senza `--status-only`, viene eseguito un turno reale con l'obiettivo di aprire/aggiornare la finestra delle 5h. L'apertura dipende dal backend: una risposta `pong` da sola non la garantisce.
 - `--dry-run` evita solo l'invio Telegram; il ping reale viene comunque eseguito se non passi `--status-only`.
 - `CODEX_PING_KEEP_LOG=1` conserva il log temporaneo indicato nel recap; utile quando vuoi verificare stdout/stderr completi.
 - Per i ping reali il log retained include anche una sezione `[telemetry]` con binario risolto, session id e snapshot rate-limit 5h prima/dopo. Il campo `transition` vale `opened`, `changed`, `unchanged`, `disappeared` o `unavailable`.
@@ -233,8 +259,8 @@ Se vuoi passare un env file diverso dal default:
 
 ```cron
 0 8 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
-5 13 * * * cd /path/to/codex-account-monitor && /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
-10 18 * * * cd /path/to/codex-account-monitor && /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+5 13 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+10 18 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
 ```
 
 Il report minimale è già formattato a blocchi con una sintesi leggibile in chat.
@@ -263,11 +289,24 @@ Comandi canonici:
 
 - `/status [full]` legge login, crediti, reset manuali e limiti senza aprire la finestra 5h.
 - `/credits [full]` legge saldo, allowance individuale e reset manuali; `full` aggiunge il dettaglio completo dei reset.
-- `/ping [full]` esegue il ping reale e apre/aggiorna la finestra 5h.
+- `/ping [full]` esegue il ping reale e verifica la transizione osservata della finestra 5h.
 - `/services [diag]` mostra i servizi systemd, incluso Kittylitter e T3; `diag` aggiunge timer, lingering, streak errori e probe Kittylitter/T3.
 - Il probe Kittylitter prova il collegamento Iroh con timeout. I probe T3 verificano servizio systemd, endpoint locale dell'ambiente e health globale del relay; non provano la raggiungibilita' end-to-end del tunnel autenticato.
 - `/remote [status|restart]` verifica remote-control oppure ne richiede esplicitamente il riavvio.
 - `/help` mostra i comandi.
+
+Kittylitter e T3 sono opzionali: se non installati, la diagnostica lo indica e
+salta i probe T3. Per una porta diversa o T3 avviato senza la unit locale,
+imposta `CODEX_T3_ENVIRONMENT_URL` all'URL completo dell'endpoint ambiente, per
+esempio `http://127.0.0.1:4773/.well-known/t3/environment`. Sono ammessi HTTP(S)
+senza credenziali nell'URL; il probe non invia token. Il servizio opzionale
+assente resta indicato come tale anche se l'endpoint personalizzato risponde.
+
+Il modello predefinito deve essere disponibile sul tuo account. Puoi cambiare
+`CODEX_PING_COMMAND` se il CLI o l'account non supportano il default. Il comando
+e' configurazione locale fidata eseguita dalla shell con i permessi dell'utente:
+non inserire input Telegram o valori non fidati. `/remote restart` e' limitato
+alla unit nota e ai mittenti/chat in allowlist.
 
 `/start` resta un alias di `/help`. I vecchi comandi `/limits`, `/fullstatus`,
 `/fullping`, `/crediti`, `/fullresetcredits`, `/resetcredits`,
@@ -385,6 +424,13 @@ daemon separato e termini subito:
 Questo evita di fissare il path npm assoluto del binario, quindi resta piu' robusto se aggiorni Codex o cambi installazione Node. Se `remote-control` segnala socket gia' in uso o connessione in errore, ferma eventuali processi manuali `codex app-server`, `codex app-server proxy` e `codex remote-control`, poi riavvia il servizio.
 
 ## Cosa legge da Codex
+
+Questo progetto non e' un prodotto ufficiale OpenAI. Le forme dei payload RPC,
+i crediti individuali e l'endpoint dei reset possono cambiare tra versioni o
+piani. L'endpoint ChatGPT dei reset e' un'integrazione non documentata come API
+pubblica; viene letto in best-effort. Non viene eseguito alcun reset manuale.
+La sintassi del CLI puo' essere verificata con `codex exec --help`; la presenza
+del modello e la contabilizzazione dell'usage richiedono un account compatibile.
 
 Il recap usa `codex app-server` e in particolare:
 
