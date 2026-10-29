@@ -20,6 +20,14 @@ are not a general-purpose secret sanitizer. Share only reviewed, redacted output
 and send full reports only to trusted Telegram chats. The local doctor avoids
 printing bearer tokens, bot tokens and account email.
 
+The optional reset-expiry worker defaults to automatic consumption near expiry.
+Use per-account/per-reset overrides to change this policy before enabling its
+timer. Telegram callback buttons enforce both allowlists, account binding and
+state revisions. CLI has the authority of the local OS user. Reset state contains
+private account/credit references and idempotency keys; preserve it across
+timeouts and protect it like other account state. See
+[reset automation](docs/RESET_AUTOMATION.md) for defaults and recovery semantics.
+
 Read [the publication checklist](docs/PUBLICATION_SECURITY.md) and
 [the audit record](docs/PUBLICATION_AUDIT.md) before changing visibility. Passing
 a secret scanner does not establish that every historical value is public-safe.

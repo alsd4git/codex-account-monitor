@@ -8,6 +8,7 @@
 - Il recap Telegram di default e' compatto; i report completi restano disponibili con `full`.
 - Il bot Telegram usa un registry unico dei comandi, allowlist utente/chat e splitting automatico dei messaggi oltre il limite Telegram.
 - Il watcher settimanale opzionale controlla il reset ogni cinque minuti e puo' eseguire il ping subito dopo un reset osservato.
+- Un worker opzionale gestisce i reset in scadenza con default automatico, override account/reset, avviso a 30m e consumo a 5m. CLI e Telegram condividono le operazioni; i callback sono autorizzati e vincolati a revisione/account.
 - `codex remote-control` puo' essere gestito con un servizio `systemd --user` separato.
 
 ## Idee future
@@ -16,13 +17,13 @@
 
 Possibili miglioramenti, da valutare solo se portano un beneficio concreto:
 
-- pulsanti inline per aggiornare uno stato o aprire i dettagli;
+- estendere i pulsanti inline gia' usati per i reset agli altri report;
 - conferma esplicita per azioni distruttive come il restart di remote-control;
 - eventuale cooldown per comandi costosi se il bot viene usato da piu' utenti.
 
 `telegram-bot-core v0.2.0` supporta già `callback_query`, tastiere inline e
 `retry_after`. Il monitor usa `retry_after` per invii e polling; i callback
-rimangono volutamente opt-in e non sono ancora abilitati nel listener.
+sono abilitati nel listener per gestire i reset in scadenza.
 I pulsanti elencati sopra sono quindi una scelta UX, non un blocco del core.
 
 ### Packaging
