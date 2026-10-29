@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from telegram_bot_core import TelegramAccessPolicy
+from telegram_bot_core import TelegramAccessPolicy, TelegramApiError
 
 import install_systemd_reset_watch
 import telegram_resets
@@ -14,6 +14,23 @@ from reset_policy import keyboard
 
 
 class TelegramResetTest(unittest.TestCase):
+    def test_reset_card_retries_transient_telegram_failure(self):
+        rate_limit = TelegramApiError(
+            "sendMessage", "Too Many Requests", error_code=429, retry_after=1
+        )
+        with (
+            mock.patch.object(
+                telegram_resets.telegram_client,
+                "post_json",
+                side_effect=[{"ok": True}, rate_limit, {"ok": True}],
+            ) as post,
+            mock.patch.object(telegram_resets.telegram_client.time, "sleep") as sleep,
+        ):
+            telegram_resets.send_view(self.args, 10, {"text": "summary", "cards": [self.card]})
+        self.assertEqual(post.call_count, 3)
+        sleep.assert_called_once_with(1)
+        self.assertEqual(post.call_args.args[2]["reply_markup"], keyboard(self.card))
+
     def setUp(self):
         self.args = SimpleNamespace(telegram_token="synthetic-token")
         self.policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))

@@ -20,10 +20,11 @@ def send_view(args: Any, chat_id: int, result: dict) -> None:
         if result.get("dry_run"):
             telegram_client.send_message(args.telegram_token, chat_id, card["text"])
             continue
-        telegram_client.post_json(
+        telegram_client.send_message(
             args.telegram_token,
-            "sendMessage",
-            {"chat_id": chat_id, "text": card["text"], "reply_markup": keyboard(card)},
+            chat_id,
+            card["text"],
+            reply_markup=keyboard(card),
         )
 
 
@@ -94,14 +95,11 @@ def handle_callback(args: Any, query: dict, policy: Any) -> None:
                     }
                 ],
             ]
-            telegram_client.post_json(
+            telegram_client.send_message(
                 args.telegram_token,
-                "sendMessage",
-                {
-                    "chat_id": chat["id"],
-                    "text": "Scegli quando consumare questo reset",
-                    "reply_markup": {"inline_keyboard": buttons},
-                },
+                chat["id"],
+                "Scegli quando consumare questo reset",
+                reply_markup={"inline_keyboard": buttons},
             )
         return
     words = (

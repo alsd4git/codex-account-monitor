@@ -22,10 +22,9 @@ def send_event(event: dict) -> None:
     token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     if not token or not chat:
         raise RuntimeError("Telegram non configurato; notifica conservata")
-    payload = {"chat_id": chat, "text": event["text"]}
-    if event.get("notice"):
-        payload["reply_markup"] = keyboard(event)
-    telegram_client.retry_delivery(lambda: telegram_client.post_json(token, "sendMessage", payload))
+    telegram_client.send_message(
+        token, chat, event["text"], reply_markup=keyboard(event) if event.get("notice") else None
+    )
 
 
 def manager(path: Path | None = None, *, notify=send_event) -> ResetManager:

@@ -68,13 +68,16 @@ def set_commands(token: str, commands: list[dict[str, str]]) -> dict[str, Any]:
     return post_json(token, "setMyCommands", {"commands": commands})
 
 
-def send_message(token: str, chat_id: str | int, text: str) -> dict[str, Any]:
+def send_message(
+    token: str, chat_id: str | int, text: str, *, reply_markup: dict[str, Any] | None = None
+) -> dict[str, Any]:
     chunks = split_telegram_message(text, limit=MAX_MESSAGE_CHARACTERS) or [text]
     response: dict[str, Any] = {}
-    for chunk in chunks:
-        response = retry_delivery(
-            lambda chunk=chunk: post_json(token, "sendMessage", {"chat_id": chat_id, "text": chunk})
-        )
+    for index, chunk in enumerate(chunks):
+        payload = {"chat_id": chat_id, "text": chunk}
+        if reply_markup is not None and index == len(chunks) - 1:
+            payload["reply_markup"] = reply_markup
+        response = retry_delivery(lambda payload=payload: post_json(token, "sendMessage", payload))
     return response
 
 
