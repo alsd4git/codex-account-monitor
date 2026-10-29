@@ -9,13 +9,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-import systemd_utils
-from reset_policy import RESET_WATCH_SERVICE as SERVICE_NAME
-from reset_policy import RESET_WATCH_TIMER as TIMER_NAME
+from codex_account_monitor import systemd_utils
+from codex_account_monitor.paths import PROJECT_ROOT
+from codex_account_monitor.reset_policy import RESET_WATCH_SERVICE as SERVICE_NAME
+from codex_account_monitor.reset_policy import RESET_WATCH_TIMER as TIMER_NAME
 
 
 def unit_text(uv_bin: str, env_file: str | None = None) -> tuple[str, str]:
-    project = Path(__file__).resolve().parent
+    project = PROJECT_ROOT
     quote = systemd_utils.systemd_quote
     env = (
         f"Environment={quote('CODEX_PING_ENV_FILE=' + str(Path(env_file).expanduser()))}\n"
@@ -30,7 +31,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory={systemd_utils.systemd_directory(str(project))}
-ExecStart={quote(uv_bin)} run {quote(str(project / "codex_resets.py"))} tick
+ExecStart={quote(uv_bin)} run python -m codex_account_monitor.cli.resets tick
 TimeoutStartSec=4min
 UMask=0077
 Environment=PYTHONUNBUFFERED=1

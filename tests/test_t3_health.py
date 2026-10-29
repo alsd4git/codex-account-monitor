@@ -7,7 +7,7 @@ import os
 import unittest
 from unittest import mock
 
-import codex_ping_report
+from codex_account_monitor.cli import report as codex_ping_report
 
 
 class T3HealthTest(unittest.TestCase):

@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from codex_account_monitor.paths import PROJECT_ROOT
+
 BEGIN_MARKER = "# BEGIN codex_ping managed block"
 END_MARKER = "# END codex_ping managed block"
 DEFAULT_TIMES = ("08:00", "13:05", "18:10")
@@ -116,14 +118,13 @@ def cron_escape(command: str) -> str:
 
 
 def build_block(times: list[str], uv_bin: str, log_path: str, env_file: str | None = None) -> str:
-    project_dir = Path(__file__).resolve().parent
-    script_path = project_dir / "codex_ping_report.py"
+    project_dir = PROJECT_ROOT
     environment = ""
     if env_file:
         environment = f"CODEX_PING_ENV_FILE={shlex.quote(str(Path(env_file).expanduser()))} "
     command = (
         f"cd {shlex.quote(str(project_dir))} && "
-        f"{environment}{shell_command(uv_bin)} run {shlex.quote(str(script_path))} "
+        f"{environment}{shell_command(uv_bin)} run python -m codex_account_monitor "
         f">> {shlex.quote(str(Path(log_path).expanduser()))} 2>&1"
     )
 

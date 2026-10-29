@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import codex_weekly_watch as watcher
+from codex_account_monitor.cli import weekly_watch as watcher
 
 
 class WeeklyWatchTest(unittest.TestCase):

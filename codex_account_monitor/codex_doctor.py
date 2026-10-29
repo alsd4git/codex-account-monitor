@@ -8,9 +8,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-import codex_status
-import telegram_client
-from codex_status import (
+from codex_account_monitor import codex_status, telegram_client
+from codex_account_monitor.codex_status import (
     build_account_snapshot,
     call_codex_app_server,
     resolve_codex_binary_with_warning,

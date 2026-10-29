@@ -12,8 +12,7 @@ from unittest import mock
 
 from telegram_bot_core import TelegramAccessPolicy, TelegramApiError
 
-import telegram_bot
-import telegram_client
+from codex_account_monitor import telegram_bot, telegram_client
 
 
 class DummyPingAlreadyRunningError(RuntimeError):

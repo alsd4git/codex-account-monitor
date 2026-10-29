@@ -9,7 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import systemd_utils
+from codex_account_monitor import systemd_utils
+from codex_account_monitor.paths import PROJECT_ROOT
 
 SERVICE_NAME = "codex-weekly-watch.service"
 TIMER_NAME = "codex-weekly-watch.timer"
@@ -37,8 +38,7 @@ def unit_text(
 ) -> tuple[str, str]:
     if not service_name.endswith(".service") or not timer_name.endswith(".timer"):
         raise ValueError("service and timer names must end in .service and .timer")
-    project_dir = Path(__file__).resolve().parent
-    script_path = project_dir / "codex_weekly_watch.py"
+    project_dir = PROJECT_ROOT
     environment = ""
     if env_file:
         environment = (
@@ -52,7 +52,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory={systemd_directory(str(project_dir))}
-ExecStart={systemd_quote(uv_bin)} run {systemd_quote(str(script_path))}
+ExecStart={systemd_quote(uv_bin)} run python -m codex_account_monitor.cli.weekly_watch
 TimeoutStartSec=2min
 Environment=PYTHONUNBUFFERED=1
 {environment}"""

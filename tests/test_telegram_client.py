@@ -10,7 +10,7 @@ from urllib import error
 
 from telegram_bot_core import TelegramApiError
 
-import telegram_client
+from codex_account_monitor import telegram_client
 
 
 class TelegramClientTest(unittest.TestCase):

@@ -43,11 +43,11 @@ tentativo incerto gia' autorizzato.
 
 ## CLI e Telegram
 
-Esegui `uv run codex_resets.py list` oppure `/resets` per ottenere riferimenti
+Esegui `uv run python -m codex_account_monitor.cli.resets list` oppure `/resets` per ottenere riferimenti
 brevi stabili ai reset del login attuale. Questi riferimenti sono locali al
 nostro gestore, non sono credenziali o ID da inventare a mano.
 
-| Argomenti dopo `uv run codex_resets.py` | Messaggio Telegram | Effetto |
+| Argomenti dopo `uv run python -m codex_account_monitor.cli.resets` | Messaggio Telegram | Effetto |
 | --- | --- | --- |
 | `list` | `/resets` o `/resets list` | Elenco, quota, scadenze e policy effettive |
 | `use TOKEN` | `/resets use TOKEN` | Consuma subito quel reset |
@@ -101,7 +101,7 @@ il worker ha gia' eseguito un'azione dovuta.
 Il menu dei comandi si aggiorna con il comando esistente:
 
 ```sh
-uv run codex_ping_report.py --sync-telegram-commands
+uv run python -m codex_account_monitor --sync-telegram-commands
 ```
 
 Serve riavviare il listener per caricare il supporto ai nuovi callback.
@@ -115,19 +115,19 @@ vicino alla scadenza. Copiare codice o configurare l'env da soli non lo avvia.
 Anteprima:
 
 ```sh
-uv run install_systemd_reset_watch.py --dry-run
+uv run python -m codex_account_monitor.installers.install_systemd_reset_watch --dry-run
 ```
 
 Per disabilitare prima l'automatismo sull'account attuale:
 
 ```sh
-uv run codex_resets.py mode account off
+uv run python -m codex_account_monitor.cli.resets mode account off
 ```
 
 Installazione e controllo su Linux con systemd user manager:
 
 ```sh
-uv run install_systemd_reset_watch.py
+uv run python -m codex_account_monitor.installers.install_systemd_reset_watch
 systemctl --user list-timers codex-reset-watch.timer
 journalctl --user -u codex-reset-watch.service -f
 ```
@@ -202,5 +202,5 @@ Per verificare solo il contratto di lettura del proprio CLI senza scrivere
 stato o consumare reset:
 
 ```sh
-uv run codex_resets.py --dry-run --json list
+uv run python -m codex_account_monitor.cli.resets --dry-run --json list
 ```

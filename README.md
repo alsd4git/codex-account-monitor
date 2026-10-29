@@ -30,7 +30,7 @@ in [docs/PUBLICATION_AUDIT.md](docs/PUBLICATION_AUDIT.md).
 git clone https://github.com/alsd4git/codex-account-monitor.git
 cd codex-account-monitor
 uv sync --locked
-uv run codex_ping_report.py --help
+uv run python -m codex_account_monitor --help
 ```
 
 Il comando `--help` non accede all'account e non invia messaggi. La repo e la
@@ -38,13 +38,14 @@ dipendenza Telegram devono essere accessibili a chi esegue il clone; la
 dipendenza `telegram-bot-core` e' pubblica, MIT e bloccata in `uv.lock`.
 Il file `.env` e' opzionale. Configuralo come segue solo se vuoi Telegram o
 modificare i default. Per la prima lettura reale usa
-`uv run codex_ping_report.py --status-only --dry-run`; legge l'account senza
+`uv run python -m codex_account_monitor --status-only --dry-run`; legge l'account senza
 eseguire un ping. Un semplice `--dry-run` esegue invece il ping e puo' consumare
 usage.
 
 ## Env Locale
 
-Lo script legge automaticamente un file `.env` nella stessa directory del file `codex_ping_report.py`.
+Il programma legge automaticamente `.env` dalla root del clone, anche quando viene
+avviato come modulo Python. `CODEX_PING_ENV_FILE` permette di indicare un altro file.
 
 Esempio:
 
@@ -95,7 +96,7 @@ segnala nel report quale fallback ha usato. In questo caso aggiorna o rimuovi
 ## Uso con `uv`
 
 ```bash
-uv run codex_ping_report.py
+uv run python -m codex_account_monitor
 ```
 
 Senza un `.env`, lo script stampa solo il recap locale e salva comunque il log temporaneo.
@@ -103,13 +104,13 @@ Senza un `.env`, lo script stampa solo il recap locale e salva comunque il log t
 Per un test rapido senza inviare Telegram:
 
 ```bash
-uv run codex_ping_report.py --dry-run
+uv run python -m codex_account_monitor --dry-run
 ```
 
 Per iniziare la diagnostica dei problemi di installazione o runtime:
 
 ```bash
-uv run codex_ping_report.py --doctor
+uv run python -m codex_account_monitor --doctor
 ```
 
 `--doctor` controlla CLI/login Codex, configurazione Telegram, unit systemd e
@@ -120,13 +121,13 @@ dell'endpoint dei reset manuali è best-effort e richiede un'autenticazione loca
 Per leggere solo login, crediti e limiti senza lanciare il ping:
 
 ```bash
-uv run codex_ping_report.py --status-only --dry-run
+uv run python -m codex_account_monitor --status-only --dry-run
 ```
 
 Per leggere crediti, reset manuali e limiti in formato JSON:
 
 ```bash
-uv run codex_ping_report.py --status-only --dry-run --json
+uv run python -m codex_account_monitor --status-only --dry-run --json
 ```
 
 Nota operativa:
@@ -149,9 +150,9 @@ circa 5 minuti prima. Override per reset e account prevalgono sul default.
 Il worker si installa separatamente e non viene avviato dai timer ping esistenti.
 
 ```bash
-uv run codex_resets.py list
-uv run codex_resets.py --dry-run simulate
-uv run install_systemd_reset_watch.py --dry-run
+uv run python -m codex_account_monitor.cli.resets list
+uv run python -m codex_account_monitor.cli.resets --dry-run simulate
+uv run python -m codex_account_monitor.installers.install_systemd_reset_watch --dry-run
 ```
 
 `list` legge l'account e registra riferimenti locali; `simulate`/`--dry-run` non
@@ -169,19 +170,19 @@ consecutivo, evitando notifiche duplicate nella stessa sequenza.
 Anteprima:
 
 ```bash
-uv run install_systemd_ping_timer.py --dry-run
+uv run python -m codex_account_monitor.installers.install_systemd_ping_timer --dry-run
 ```
 
 Installa, abilita e avvia i ping alle 08:00, 13:05 e 18:10:
 
 ```bash
-uv run install_systemd_ping_timer.py
+uv run python -m codex_account_monitor.installers.install_systemd_ping_timer
 ```
 
 Per un env file fuori dal clone:
 
 ```bash
-uv run install_systemd_ping_timer.py --env-file "/path/con spazi/codex.env"
+uv run python -m codex_account_monitor.installers.install_systemd_ping_timer --env-file "/path/con spazi/codex.env"
 ```
 
 Comandi operativi:
@@ -215,13 +216,13 @@ serve solo a inizializzare lo stato e non consuma una chiamata `codex exec`.
 Anteprima senza modificare il sistema:
 
 ```bash
-uv run install_systemd_weekly_watch.py --dry-run
+uv run python -m codex_account_monitor.installers.install_systemd_weekly_watch --dry-run
 ```
 
 Installazione, abilitazione e avvio:
 
 ```bash
-uv run install_systemd_weekly_watch.py
+uv run python -m codex_account_monitor.installers.install_systemd_weekly_watch
 ```
 
 Verifica e log:
@@ -251,34 +252,34 @@ log retained del report.
 Installa o aggiorna il blocco cron gestito:
 
 ```bash
-uv run install_cron.py
+uv run python -m codex_account_monitor.installers.install_cron
 ```
 
 Anteprima senza installare:
 
 ```bash
-uv run install_cron.py --dry-run
+uv run python -m codex_account_monitor.installers.install_cron --dry-run
 ```
 
 Per usare un file di configurazione fuori dal repository, l'installer quota il
 percorso e imposta `CODEX_PING_ENV_FILE` nella singola entry cron:
 
 ```bash
-uv run install_cron.py --env-file "/path/con spazi/codex.env"
+uv run python -m codex_account_monitor.installers.install_cron --env-file "/path/con spazi/codex.env"
 ```
 
 Esempio manuale per le `08:00`:
 
 ```cron
-0 8 * * * cd /path/to/codex-account-monitor && /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 8 * * * cd /path/to/codex-account-monitor && /path/to/uv run python -m codex_account_monitor >> /tmp/codex_ping.cron.log 2>&1
 ```
 
 Se vuoi passare un env file diverso dal default:
 
 ```cron
-0 8 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
-5 13 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
-10 18 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run /path/to/codex-account-monitor/codex_ping_report.py >> /tmp/codex_ping.cron.log 2>&1
+0 8 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run python -m codex_account_monitor >> /tmp/codex_ping.cron.log 2>&1
+5 13 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run python -m codex_account_monitor >> /tmp/codex_ping.cron.log 2>&1
+10 18 * * * cd /path/to/codex-account-monitor && CODEX_PING_ENV_FILE=/path/to/.env /path/to/uv run python -m codex_account_monitor >> /tmp/codex_ping.cron.log 2>&1
 ```
 
 Il report minimale è già formattato a blocchi con una sintesi leggibile in chat.
@@ -286,13 +287,13 @@ Il report minimale è già formattato a blocchi con una sintesi leggibile in cha
 Per rimuovere solo il blocco cron gestito dal progetto:
 
 ```bash
-uv run install_cron.py --remove
+uv run python -m codex_account_monitor.installers.install_cron --remove
 ```
 
 Per il report completo invece:
 
 ```bash
-CODEX_PING_REPORT_FORMAT=full uv run codex_ping_report.py
+CODEX_PING_REPORT_FORMAT=full uv run python -m codex_account_monitor
 ```
 
 ## Listener Telegram
@@ -300,7 +301,7 @@ CODEX_PING_REPORT_FORMAT=full uv run codex_ping_report.py
 Puoi avviare un listener Telegram con:
 
 ```bash
-uv run codex_ping_report.py --listen
+uv run python -m codex_account_monitor --listen
 ```
 
 Comandi canonici:
@@ -338,7 +339,7 @@ usa `/remote restart`.
 Registra automaticamente il menu comandi mostrato da Telegram e BotFather:
 
 ```bash
-uv run --locked codex_ping_report.py --sync-telegram-commands
+uv run --locked python -m codex_account_monitor --sync-telegram-commands
 ```
 
 Il comando usa `TELEGRAM_BOT_TOKEN`, non avvia né il report né il listener ed è idempotente. In alternativa, puoi impostare manualmente gli stessi comandi in BotFather con `/mybots` → *Edit Bot* → *Edit Commands*.
@@ -370,31 +371,32 @@ le stesse allowlist dei comandi e la revisione/account del reset.
 Per una prova veloce:
 
 ```bash
-nohup uv run codex_ping_report.py --listen >> /tmp/codex_ping.listener.log 2>&1 &
+nohup uv run python -m codex_account_monitor --listen >> /tmp/codex_ping.listener.log 2>&1 &
 ```
 
 Per un servizio permanente, `systemd --user` e' piu' affidabile di `nohup`.
 
 ## systemd user service
 
-Il listener puo' essere installato come servizio dell'utente corrente. Continua a caricare `.env` dalla directory del clone, perche' lo script legge automaticamente il file accanto a `codex_ping_report.py`.
+Il listener puo' essere installato come servizio dell'utente corrente. Continua a
+caricare `.env` dalla root del clone.
 
 Anteprima della unit generata:
 
 ```bash
-uv run install_systemd_user.py --dry-run
+uv run python -m codex_account_monitor.installers.install_systemd_user --dry-run
 ```
 
 Installa, abilita e avvia il servizio:
 
 ```bash
-uv run install_systemd_user.py
+uv run python -m codex_account_monitor.installers.install_systemd_user
 ```
 
 Installa e abilita senza avviare subito:
 
 ```bash
-uv run install_systemd_user.py --no-start
+uv run python -m codex_account_monitor.installers.install_systemd_user --no-start
 ```
 
 Comandi utili:
@@ -421,13 +423,13 @@ Se `systemctl --user` non trova il bus utente in una sessione SSH minimale, rien
 Anteprima della unit:
 
 ```bash
-uv run install_codex_remote_control_systemd_user.py --dry-run
+uv run python -m codex_account_monitor.installers.install_codex_remote_control_systemd_user --dry-run
 ```
 
 Installa, abilita e avvia:
 
 ```bash
-uv run install_codex_remote_control_systemd_user.py
+uv run python -m codex_account_monitor.installers.install_codex_remote_control_systemd_user
 ```
 
 La unit usa `Restart=on-failure`: se il processo crasha viene riavviato, ma non fa restart periodici. Se la macchina sparisce dall'app ChatGPT mentre il processo risulta ancora vivo, riavvia manualmente il servizio.
@@ -488,24 +490,47 @@ quando deve usare una forma alternativa o incontra una forma sconosciuta.
 
 ## Sviluppo
 
-Struttura principale:
+```text
+codex_account_monitor/
+├── cli/                 # Report, comandi reset e watcher settimanale
+├── installers/          # Installazione cron e unit systemd
+├── codex_status.py      # Protocollo Codex, autenticazione e limiti
+├── codex_doctor.py      # Diagnostica locale
+├── reset_manager.py     # Esecuzione e pianificazione dei reset
+├── reset_policy.py      # Policy e stato persistente dei reset
+├── telegram_*.py        # Trasporto, autorizzazione e comandi Telegram
+├── report_format.py     # Formattazione dei report
+├── paths.py             # Percorsi del clone e del file .env
+└── systemd_utils.py     # Scrittura e attivazione delle unit
+tests/
+├── test_*.py            # Test con risposte Codex e Telegram simulate
+└── fixtures/            # Payload di protocollo anonimizzati
+docs/                    # Documentazione operativa e verifiche di pubblicazione
+```
 
-- `codex_ping_report.py`: entrypoint CLI e orchestrazione dei report Codex.
-- `telegram_bot.py`: registry comandi, routing, autorizzazione e listener Telegram.
-- `codex_status.py`: RPC `codex app-server`, auth state, rate limits e reset manuali.
-- `telegram_client.py`: adapter di trasporto verso Telegram Bot API.
-- `report_format.py`: formatter dei report minimal/full.
-- `codex_weekly_watch.py`: watcher opzionale del reset settimanale.
-- `install_systemd_weekly_watch.py`: installer del relativo timer `systemd --user`.
+I comandi principali sono `uv run python -m codex_account_monitor`,
+`uv run python -m codex_account_monitor.cli.resets` e
+`uv run python -m codex_account_monitor.cli.weekly_watch`.
+Gli installer si eseguono con
+`uv run python -m codex_account_monitor.installers.<nome_modulo>`.
+
+I tre script `codex_ping_report.py`, `codex_resets.py` e `codex_weekly_watch.py`
+in root delegano alle CLI del package. Mantengono funzionanti i comandi e i
+servizi già installati; non contengono logica applicativa. I nuovi installer
+generano comandi basati sui moduli. Il riordino non richiede di reinstallare
+timer o servizi esistenti e non sposta `.env` né lo stato locale.
+
+Il progetto resta eseguibile dal clone con `uv`, senza un nuovo backend di build.
+`tests/__init__.py` mantiene la scoperta dei test con il comando seguente.
 
 Check rapidi:
 
 ```bash
 uv run ruff format --check .
 uv run ruff check .
-uv run python -m compileall -q .
+uv run python -m compileall -q codex_account_monitor tests codex_ping_report.py codex_resets.py codex_weekly_watch.py
 uv run python -m unittest discover -v
-uv run codex_ping_report.py --status-only --dry-run
+uv run python -m codex_account_monitor --status-only --dry-run
 ```
 
 ## Affidabilità e log

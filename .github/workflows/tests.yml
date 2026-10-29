@@ -33,7 +33,7 @@ jobs:
       - name: Sync dependencies
         run: uv sync --locked --dev
       - name: Compile
-        run: uv run python -m compileall -q .
+        run: uv run python -m compileall -q codex_account_monitor tests codex_ping_report.py codex_resets.py codex_weekly_watch.py
       - name: Lint
         run: |
           uv run ruff format --check .

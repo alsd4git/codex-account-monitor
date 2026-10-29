@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
-"""Install codex remote-control as a systemd user service."""
+"""Install the Telegram listener as a systemd user service."""
 
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
 
-import systemd_utils
+from codex_account_monitor import systemd_utils
+from codex_account_monitor.paths import PROJECT_ROOT
 
-SERVICE_NAME = "codex-remote-control.service"
+SERVICE_NAME = "codex-ping-bot.service"
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--uv-bin",
+        default=shutil.which("uv") or "uv",
+        help="uv executable used by systemd. Default: first uv on PATH.",
+    )
     parser.add_argument(
         "--service-name",
         default=SERVICE_NAME,
@@ -33,24 +40,27 @@ def parse_args() -> argparse.Namespace:
 
 
 service_dir = systemd_utils.service_dir
+systemd_quote = systemd_utils.systemd_quote
+systemd_directory = systemd_utils.systemd_directory
 run_systemctl = systemd_utils.run_systemctl
 
 
-def unit_text() -> str:
-    return """[Unit]
-Description=Codex remote-control
+def unit_text(uv_bin: str) -> str:
+    project_dir = PROJECT_ROOT
+    if not uv_bin.strip():
+        raise ValueError("--uv-bin must not be empty")
+    uv_command = systemd_quote(uv_bin)
+    return f"""[Unit]
+Description=Codex Ping Telegram bot listener
 After=network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=300
-StartLimitBurst=10
 
 [Service]
 Type=simple
-ExecStart=/bin/bash -lc 'exec codex remote-control --no-daemon'
+WorkingDirectory={systemd_directory(str(project_dir))}
+ExecStart={uv_command} run python -m codex_account_monitor --listen
 Restart=on-failure
 RestartSec=10
-KillSignal=SIGINT
-TimeoutStopSec=20
 Environment=PYTHONUNBUFFERED=1
 
 [Install]
@@ -60,7 +70,7 @@ WantedBy=default.target
 
 def main() -> int:
     args = parse_args()
-    contents = unit_text()
+    contents = unit_text(args.uv_bin)
     if args.dry_run:
         print(contents, end="")
         return 0
@@ -88,6 +98,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, subprocess.CalledProcessError) as exc:
-        print(f"install_codex_remote_control_systemd_user failed: {exc}", file=sys.stderr)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"install_systemd_user failed: {exc}", file=sys.stderr)
         raise SystemExit(1)

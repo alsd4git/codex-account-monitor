@@ -19,8 +19,7 @@ from telegram_bot_core import (
     parse_telegram_command,
 )
 
-import telegram_client
-import telegram_resets
+from codex_account_monitor import telegram_client, telegram_resets
 
 DEFAULT_TELEGRAM_POLL_TIMEOUT = 30
 POLL_FAILURE_BACKOFF_SECONDS = 5

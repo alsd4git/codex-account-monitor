@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-import codex_resets
-import telegram_client
-from reset_policy import keyboard
+from codex_account_monitor import telegram_client
+from codex_account_monitor.cli import resets as codex_resets
+from codex_account_monitor.reset_policy import keyboard
 
 CALLBACK = re.compile(
     r"rs:(use|skip|auto|schedule|one|five|custom):([A-Za-z0-9_-]{12}):([0-9]{1,9})\Z"

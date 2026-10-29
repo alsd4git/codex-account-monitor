@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from reset_manager import ResetManager
-from reset_policy import Policy, StateStore, default_state_path
+from codex_account_monitor.reset_manager import ResetManager
+from codex_account_monitor.reset_policy import Policy, StateStore, default_state_path
 
 
 class Backend:

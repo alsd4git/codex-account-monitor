@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import codex_doctor
+from codex_account_monitor import codex_doctor
 
 
 class CodexDoctorTest(unittest.TestCase):

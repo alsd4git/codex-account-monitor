@@ -8,9 +8,9 @@ from unittest import mock
 
 from telegram_bot_core import TelegramAccessPolicy, TelegramApiError
 
-import install_systemd_reset_watch
-import telegram_resets
-from reset_policy import keyboard
+from codex_account_monitor import telegram_resets
+from codex_account_monitor.installers import install_systemd_reset_watch
+from codex_account_monitor.reset_policy import keyboard
 
 
 class TelegramResetTest(unittest.TestCase):
@@ -101,7 +101,7 @@ class TelegramResetTest(unittest.TestCase):
         service, timer = install_systemd_reset_watch.unit_text(
             "/tools with spaces/uv", "/env with spaces/.env"
         )
-        self.assertIn('codex_resets.py" tick', service)
+        self.assertIn("python -m codex_account_monitor.cli.resets tick", service)
         self.assertIn("UMask=0077", service)
         self.assertIn("OnCalendar=*-*-* *:*:00,30", timer)
         with (

@@ -8,12 +8,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import install_codex_remote_control_systemd_user as remote_installer
-import install_cron as cron_installer
-import install_systemd_ping_timer as timer_installer
-import install_systemd_user as systemd_installer
-import install_systemd_weekly_watch as weekly_installer
-import systemd_utils
+from codex_account_monitor import systemd_utils
+from codex_account_monitor.installers import (
+    install_codex_remote_control_systemd_user as remote_installer,
+)
+from codex_account_monitor.installers import install_cron as cron_installer
+from codex_account_monitor.installers import install_systemd_ping_timer as timer_installer
+from codex_account_monitor.installers import install_systemd_user as systemd_installer
+from codex_account_monitor.installers import install_systemd_weekly_watch as weekly_installer
 
 
 class CronInstallerTest(unittest.TestCase):
@@ -23,8 +25,7 @@ class CronInstallerTest(unittest.TestCase):
 
     def test_build_block_quotes_every_shell_path(self) -> None:
         with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
-            fake_module = Path(directory) / "install_cron.py"
-            with mock.patch.object(cron_installer, "__file__", str(fake_module)):
+            with mock.patch.object(cron_installer, "PROJECT_ROOT", Path(directory)):
                 block = cron_installer.build_block(
                     ["08:05"],
                     "/opt/uv tools/uv",
@@ -136,8 +137,7 @@ class SystemdInstallerTest(unittest.TestCase):
 
     def test_listener_unit_quotes_paths(self) -> None:
         with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
-            fake_module = Path(directory) / "install_systemd_user.py"
-            with mock.patch.object(systemd_installer, "__file__", str(fake_module)):
+            with mock.patch.object(systemd_installer, "PROJECT_ROOT", Path(directory)):
                 unit = systemd_installer.unit_text("/opt/uv tools/uv")
 
             self.assertIn(
@@ -146,7 +146,7 @@ class SystemdInstallerTest(unittest.TestCase):
             )
             self.assertIn('ExecStart="/opt/uv tools/uv" run', unit)
             self.assertIn(
-                '"' + str(Path(directory).resolve() / "codex_ping_report.py") + '" --listen',
+                "python -m codex_account_monitor --listen",
                 unit,
             )
 
@@ -209,8 +209,7 @@ class SystemdInstallerTest(unittest.TestCase):
 
     def test_ping_timer_unit_uses_expected_schedule_and_quotes_paths(self) -> None:
         with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
-            fake_module = Path(directory) / "install_systemd_ping_timer.py"
-            with mock.patch.object(timer_installer, "__file__", str(fake_module)):
+            with mock.patch.object(timer_installer, "PROJECT_ROOT", Path(directory)):
                 service, timer = timer_installer.unit_text(
                     "/opt/uv tools/uv",
                     "test-ping.service",
@@ -220,7 +219,7 @@ class SystemdInstallerTest(unittest.TestCase):
                 )
 
         self.assertIn('ExecStart="/opt/uv tools/uv" run', service)
-        self.assertIn('codex_ping_report.py" --scheduled', service)
+        self.assertIn("python -m codex_account_monitor --scheduled", service)
         self.assertIn('Environment="CODEX_PING_ENV_FILE=/tmp/codex ping.env"', service)
         self.assertIn("OnCalendar=*-*-* 08:00:00", timer)
         self.assertIn("OnCalendar=*-*-* 13:05:00", timer)
@@ -260,8 +259,7 @@ class SystemdInstallerTest(unittest.TestCase):
 
     def test_weekly_watch_unit_uses_five_minute_calendar_and_quotes_paths(self) -> None:
         with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
-            fake_module = Path(directory) / "install_systemd_weekly_watch.py"
-            with mock.patch.object(weekly_installer, "__file__", str(fake_module)):
+            with mock.patch.object(weekly_installer, "PROJECT_ROOT", Path(directory)):
                 service, timer = weekly_installer.unit_text(
                     "/opt/uv tools/uv",
                     "test-weekly.service",
@@ -270,7 +268,7 @@ class SystemdInstallerTest(unittest.TestCase):
                 )
 
         self.assertIn('ExecStart="/opt/uv tools/uv" run', service)
-        self.assertIn('codex_weekly_watch.py"', service)
+        self.assertIn("python -m codex_account_monitor.cli.weekly_watch", service)
         self.assertIn('Environment="CODEX_PING_ENV_FILE=/tmp/codex ping.env"', service)
         self.assertIn("OnCalendar=*-*-* *:00/5:00", timer)
         self.assertIn("Persistent=true", timer)

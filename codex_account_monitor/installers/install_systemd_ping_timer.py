@@ -9,8 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-import install_cron
-import systemd_utils
+from codex_account_monitor import systemd_utils
+from codex_account_monitor.installers import install_cron
+from codex_account_monitor.paths import PROJECT_ROOT
 
 SERVICE_NAME = "codex-ping.service"
 TIMER_NAME = "codex-ping.timer"
@@ -79,8 +80,7 @@ def unit_text(
 ) -> tuple[str, str]:
     if not service_name.endswith(".service") or not timer_name.endswith(".timer"):
         raise ValueError("service and timer names must end in .service and .timer")
-    project_dir = Path(__file__).resolve().parent
-    script_path = project_dir / "codex_ping_report.py"
+    project_dir = PROJECT_ROOT
     calendar_entries = []
     for value in times:
         hour, minute = parse_time(value)
@@ -99,7 +99,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory={systemd_directory(str(project_dir))}
-ExecStart={systemd_quote(uv_bin)} run {systemd_quote(str(script_path))} --scheduled
+ExecStart={systemd_quote(uv_bin)} run python -m codex_account_monitor --scheduled
 TimeoutStartSec=2h
 Environment=PYTHONUNBUFFERED=1
 {environment}"""

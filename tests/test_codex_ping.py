@@ -10,16 +10,16 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
-import codex_ping_report as app
-import telegram_client
-from codex_status import (
+from codex_account_monitor import telegram_client
+from codex_account_monitor.cli import report as app
+from codex_account_monitor.codex_status import (
     CodexAccountSnapshot,
     CodexCredits,
     CodexIndividualLimit,
     CodexRateWindow,
     parse_reset_credits,
 )
-from report_format import (
+from codex_account_monitor.report_format import (
     build_alerts,
     build_full_summary,
     format_alert_minimal,

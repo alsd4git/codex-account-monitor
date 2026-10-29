@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import codex_ping_report as report
+from codex_account_monitor.cli import report
 
 
 class EnvironmentTest(unittest.TestCase):

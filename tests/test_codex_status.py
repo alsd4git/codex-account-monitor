@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import codex_status
+from codex_account_monitor import codex_status
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "codex_protocol"
 
