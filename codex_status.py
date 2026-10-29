@@ -71,6 +71,8 @@ class CodexRateLimitResetCredit:
     granted_at: int | None
     expires_at: int | None
     title: str | None = None
+    credit_id: str | None = None
+    reset_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -184,6 +186,11 @@ def build_codex_env(codex_bin: str) -> dict[str, str]:
 
 
 def parse_iso_timestamp(value: Any) -> int | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            return int(value)
+        except (ValueError, OverflowError):
+            return None
     if not isinstance(value, str) or not value.strip():
         return None
     normalized = value.strip()
@@ -222,7 +229,7 @@ def load_codex_auth_tokens() -> dict[str, str]:
 
 
 def parse_reset_credits(payload: dict[str, Any]) -> CodexRateLimitResetCredits:
-    raw_count = payload.get("available_count")
+    raw_count = payload.get("availableCount", payload.get("available_count"))
     available_count = None
     if raw_count is not None:
         try:
@@ -239,9 +246,13 @@ def parse_reset_credits(payload: dict[str, Any]) -> CodexRateLimitResetCredits:
             parsed_credits.append(
                 CodexRateLimitResetCredit(
                     status=item.get("status") if isinstance(item.get("status"), str) else None,
-                    granted_at=parse_iso_timestamp(item.get("granted_at")),
-                    expires_at=parse_iso_timestamp(item.get("expires_at")),
+                    granted_at=parse_iso_timestamp(item.get("grantedAt", item.get("granted_at"))),
+                    expires_at=parse_iso_timestamp(item.get("expiresAt", item.get("expires_at"))),
                     title=item.get("title") if isinstance(item.get("title"), str) else None,
+                    credit_id=item.get("id") if isinstance(item.get("id"), str) else None,
+                    reset_type=item.get("resetType")
+                    if isinstance(item.get("resetType"), str)
+                    else None,
                 )
             )
 
@@ -319,7 +330,20 @@ def validate_reset_credits_endpoint(endpoint: str) -> None:
         )
 
 
-def call_codex_app_server(timeout: int, codex_bin: str) -> dict[str, Any]:
+def call_codex_app_server(
+    timeout: int,
+    codex_bin: str,
+    *,
+    consume: dict[str, str] | None = None,
+    expected_account_id: str | None = None,
+) -> dict[str, Any]:
+    if consume is not None:
+        if (
+            not expected_account_id
+            or set(consume) != {"creditId", "idempotencyKey"}
+            or not all(isinstance(v, str) and v.strip() for v in consume.values())
+        ):
+            raise ValueError("A reset requires an account, creditId and idempotencyKey")
     proc_env = build_codex_env(codex_bin)
     proc = subprocess.Popen(
         [codex_bin, "app-server"],
@@ -408,8 +432,8 @@ def call_codex_app_server(timeout: int, codex_bin: str) -> dict[str, Any]:
             )
         )
         read_until({1}, time.time() + timeout)
-        if 1 not in responses:
-            raise RuntimeError("codex app-server did not respond to initialize")
+        if 1 not in responses or responses[1].get("error"):
+            raise RuntimeError("codex app-server did not initialize successfully")
 
         send(json_rpc_request("initialized", None, {}))
         account_method = os.environ.get("CODEX_ACCOUNT_METHOD", "account/read").strip()
@@ -419,6 +443,21 @@ def call_codex_app_server(timeout: int, codex_bin: str) -> dict[str, Any]:
         send(json_rpc_request(account_method or "account/read", 2, {"refreshToken": True}))
         send(json_rpc_request(rate_limits_method or "account/rateLimits/read", 3, {}))
         read_until({2, 3}, time.time() + timeout)
+        if consume is not None:
+            account_result = responses.get(2, {}).get("result", {})
+            rate_result = responses.get(3, {}).get("result", {})
+            if (account_result.get("account") or {}).get("type") != "chatgpt" or rate_result.get(
+                "accountId"
+            ) != expected_account_id:
+                raise RuntimeError(
+                    "Account changed or ChatGPT authentication unavailable; reset cancelled"
+                )
+            send(json_rpc_request("account/rateLimitResetCredit/consume", 4, consume))
+            read_until({4}, time.time() + timeout)
+            if 4 not in responses or "error" in responses[4]:
+                raise RuntimeError("Reset outcome uncertain; reconcile the same idempotency key")
+            send(json_rpc_request("account/rateLimits/read", 5, {}))
+            read_until({5}, time.time() + timeout)
     finally:
         try:
             proc.stdin.close()
@@ -628,6 +667,10 @@ def build_account_snapshot(rpc_payload: dict[str, Any]) -> CodexAccountSnapshot:
         secondary=secondary,
         credits=credits,
         individual_limit=individual_limit,
+        reset_credits=parse_reset_credits(rate_result["rateLimitResetCredits"])
+        if isinstance(rate_result, dict)
+        and isinstance(rate_result.get("rateLimitResetCredits"), dict)
+        else None,
         raw_account=account if isinstance(account, dict) else None,
         raw_rate_limits=rate_limits if isinstance(rate_limits, dict) else None,
         compatibility_warnings=tuple(compatibility_warnings),
@@ -635,7 +678,7 @@ def build_account_snapshot(rpc_payload: dict[str, Any]) -> CodexAccountSnapshot:
 
 
 def add_reset_credits(snapshot: CodexAccountSnapshot, timeout: int) -> CodexAccountSnapshot:
-    if snapshot.auth_problem:
+    if snapshot.auth_problem or snapshot.reset_credits is not None:
         return snapshot
     try:
         reset_credits = fetch_reset_credits(timeout)

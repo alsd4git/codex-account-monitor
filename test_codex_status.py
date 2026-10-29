@@ -72,6 +72,74 @@ class FakeProcess:
 
 
 class CodexStatusTest(unittest.TestCase):
+    def test_rpc_reset_credits_prefer_rpc_over_legacy_http(self) -> None:
+        payload = {
+            "availableCount": 2,
+            "credits": [
+                {
+                    "id": "synthetic-reset",
+                    "resetType": "codexRateLimits",
+                    "status": "available",
+                    "grantedAt": 2_000_000_000,
+                    "expiresAt": 2_000_001_800,
+                }
+            ],
+        }
+        snapshot = codex_status.build_account_snapshot(
+            {
+                "responses": {
+                    2: {"result": {"account": {"type": "chatgpt"}}},
+                    3: {"result": {"rateLimitResetCredits": payload}},
+                }
+            }
+        )
+        with mock.patch.object(codex_status, "fetch_reset_credits") as http:
+            enriched = codex_status.add_reset_credits(snapshot, 2)
+        http.assert_not_called()
+        self.assertEqual(enriched.reset_credits.available_count, 2)
+        self.assertEqual(enriched.reset_credits.credits[0].expires_at, 2_000_001_800)
+        self.assertEqual(enriched.reset_credits.credits[0].credit_id, "synthetic-reset")
+
+    def reset_process(self, account="synthetic-account"):
+        process = FakeProcess()
+        rows = [
+            {"id": 1, "result": {}},
+            {"id": 2, "result": {"account": {"type": "chatgpt"}}},
+            {"id": 3, "result": {"accountId": account}},
+            {"id": 4, "result": {"outcome": "reset"}},
+            {"id": 5, "result": {"accountId": account, "ordinaryUsageAllowed": True}},
+        ]
+        process.stdout = io.StringIO("".join(json.dumps(row) + "\n" for row in rows))
+        return process
+
+    def test_consume_rpc_is_account_bound_and_refreshes_afterwards(self):
+        process = self.reset_process()
+        params = {
+            "creditId": "synthetic-credit",
+            "idempotencyKey": "00000000-0000-4000-8000-000000000001",
+        }
+        with mock.patch.object(codex_status.subprocess, "Popen", return_value=process):
+            payload = codex_status.call_codex_app_server(
+                1, "/synthetic/codex", consume=params, expected_account_id="synthetic-account"
+            )
+        written = [json.loads(line) for line in process.stdin.getvalue().splitlines()]
+        self.assertEqual(written[-2]["method"], "account/rateLimitResetCredit/consume")
+        self.assertEqual(written[-2]["params"], params)
+        self.assertEqual(written[-1]["method"], "account/rateLimits/read")
+        self.assertEqual(payload["responses"][5]["result"]["accountId"], "synthetic-account")
+
+    def test_consume_rpc_refuses_changed_account_before_sending(self):
+        process = self.reset_process(account="different-synthetic-account")
+        with mock.patch.object(codex_status.subprocess, "Popen", return_value=process):
+            with self.assertRaises(RuntimeError):
+                codex_status.call_codex_app_server(
+                    1,
+                    "/synthetic/codex",
+                    consume={"creditId": "fake", "idempotencyKey": "fake-key"},
+                    expected_account_id="synthetic-account",
+                )
+        self.assertNotIn("account/rateLimitResetCredit/consume", process.stdin.getvalue())
+
     def test_snapshot_parses_current_payload(self) -> None:
         snapshot = build_snapshot_from_fixtures(
             "account_read_chatgpt.json", "rate_limits_with_credits.json"
