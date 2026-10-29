@@ -107,7 +107,9 @@ def send_report(token: str, chat_id: str, summary: str, log_path: Path, report_f
 
 
 def get_updates(token: str, offset: int | None, timeout: int) -> list[dict[str, Any]]:
-    return TelegramBotApi(token, timeout=timeout + 10).get_updates(offset=offset, timeout=timeout)
+    return TelegramBotApi(token, timeout=timeout + 10).get_updates(
+        offset=offset, timeout=timeout, allowed_updates=["message", "callback_query"]
+    )
 
 
 def parse_allowed_user_ids(raw_value: str) -> set[int]:

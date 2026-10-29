@@ -20,6 +20,7 @@ from telegram_bot_core import (
 )
 
 import telegram_client
+import telegram_resets
 
 DEFAULT_TELEGRAM_POLL_TIMEOUT = 30
 POLL_FAILURE_BACKOFF_SECONDS = 5
@@ -38,6 +39,11 @@ class TelegramCommandSpec:
 TELEGRAM_COMMAND_SPECS = (
     TelegramCommandSpec("status", "Legge login, crediti e limiti", "/status [full]"),
     TelegramCommandSpec("credits", "Legge crediti e reset manuali", "/credits [full]"),
+    TelegramCommandSpec(
+        "resets",
+        "Gestisce reset e policy automatiche",
+        "/resets [list|use|skip|auto|at|in|mode|config|simulate|tick|reconcile|resume]",
+    ),
     TelegramCommandSpec("ping", "Esegue il ping Codex", "/ping [full]"),
     TelegramCommandSpec("services", "Mostra servizi e diagnostica", "/services [diag]"),
     TelegramCommandSpec("remote", "Gestisce Codex remote-control", "/remote [status|restart]"),
@@ -140,6 +146,9 @@ def handle_telegram_message(
         return
 
     command, command_args = resolved
+    if command == "resets":
+        telegram_resets.handle_command(args, chat_id, command_args)
+        return
     if command == "help":
         reply = telegram_command_usage("help") if command_args else telegram_help_text()
         telegram_client.send_message(args.telegram_token, chat_id, reply)
@@ -312,6 +321,10 @@ def run_telegram_listener_unlocked(args: Any, handlers: BotHandlers) -> int:
             # handling as ordinary polling; otherwise a startup 429 exits the bot.
             if drain_pending:
                 pending_updates = telegram_client.get_updates(args.telegram_token, None, 0)
+                for update in pending_updates:
+                    query = update.get("callback_query")
+                    if isinstance(query, dict):
+                        telegram_resets.handle_callback(args, query, access_policy)
                 update_ids = [
                     update.get("update_id")
                     for update in pending_updates
@@ -330,6 +343,10 @@ def run_telegram_listener_unlocked(args: Any, handlers: BotHandlers) -> int:
                 update_id = update.get("update_id")
                 if isinstance(update_id, int):
                     offset = update_id + 1
+                query = update.get("callback_query")
+                if isinstance(query, dict):
+                    telegram_resets.handle_callback(args, query, access_policy)
+                    continue
                 message = update.get("message")
                 if isinstance(message, dict):
                     handle_telegram_message(args, message, access_policy, handlers)

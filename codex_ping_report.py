@@ -63,6 +63,7 @@ from codex_status import (
     call_codex_app_server,
     resolve_codex_binary_with_warning,
 )
+from reset_policy import RESET_WATCH_TIMER
 
 APP_NAME = "codex_ping_report"
 DEFAULT_COMMAND = (
@@ -688,6 +689,7 @@ def build_services_summary() -> str:
             "🧰 Servizi",
             systemd_user_service_status(CODEX_PING_BOT_SERVICE),
             systemd_user_service_status(CODEX_PING_TIMER),
+            optional_service_status(RESET_WATCH_TIMER),
             systemd_user_service_status(CODEX_REMOTE_CONTROL_SERVICE),
             optional_service_status(KITTYLITTER_SERVICE),
             optional_service_status(T3_CODE_SERVICE),
@@ -862,6 +864,7 @@ def build_diagnostics_summary() -> str:
             f"↻ Ultimo trigger: {systemd_user_property(CODEX_PING_TIMER, 'LastTriggerUSec')}",
             f"📋 Ultimo ping: {systemd_user_property('codex-ping.service', 'Result')}",
             f"⚠️ Errori consecutivi timer: {failure_state['consecutive_failures']}",
+            optional_service_status(RESET_WATCH_TIMER),
         ]
     )
 
