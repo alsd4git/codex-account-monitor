@@ -115,7 +115,7 @@ vicino alla scadenza. Copiare codice o configurare l'env da soli non lo avvia.
 Anteprima:
 
 ```sh
-uv run python -m codex_account_monitor.installers.install_systemd_reset_watch --dry-run
+uv run python -m codex_account_monitor.installers.systemd reset-watch --dry-run
 ```
 
 Per disabilitare prima l'automatismo sull'account attuale:
@@ -127,7 +127,7 @@ uv run python -m codex_account_monitor.cli.resets mode account off
 Installazione e controllo su Linux con systemd user manager:
 
 ```sh
-uv run python -m codex_account_monitor.installers.install_systemd_reset_watch
+uv run python -m codex_account_monitor.installers.systemd reset-watch
 systemctl --user list-timers codex-reset-watch.timer
 journalctl --user -u codex-reset-watch.service -f
 ```

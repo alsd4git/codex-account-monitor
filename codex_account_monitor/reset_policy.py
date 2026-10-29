@@ -13,8 +13,6 @@ from pathlib import Path
 from typing import Any
 
 MODES = ("auto", "confirm", "off")
-RESET_WATCH_TIMER = "codex-reset-watch.timer"
-RESET_WATCH_SERVICE = "codex-reset-watch.service"
 
 
 def update_policy(policy: dict, setting: str, value: str) -> None:

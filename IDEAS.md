@@ -37,7 +37,7 @@ necessario per il funzionamento attuale.
 
 I timer correnti coprono i ping fissi alle `08:00`, `13:05`, `18:10` e il
 watcher settimanale. Orari diversi restano configurabili tramite
-`uv run python -m codex_account_monitor.installers.install_systemd_ping_timer --time ...`.
+`uv run python -m codex_account_monitor.installers.systemd ping --time ...`.
 
 ## Note sui costi del ping
 

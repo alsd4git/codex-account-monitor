@@ -47,9 +47,6 @@ from urllib.request import Request, urlopen
 from codex_account_monitor import report_format as report_formatter
 from codex_account_monitor import telegram_bot, telegram_client
 from codex_account_monitor.codex_doctor import (
-    CODEX_PING_BOT_SERVICE,
-    CODEX_PING_TIMER,
-    CODEX_REMOTE_CONTROL_SERVICE,
     build_doctor_summary,
     systemd_user_property,
     systemd_user_service_status,
@@ -63,7 +60,12 @@ from codex_account_monitor.codex_status import (
     resolve_codex_binary_with_warning,
 )
 from codex_account_monitor.paths import DEFAULT_ENV_FILE
-from codex_account_monitor.reset_policy import RESET_WATCH_TIMER
+from codex_account_monitor.systemd_utils import (
+    CODEX_PING_BOT_SERVICE,
+    CODEX_PING_TIMER,
+    CODEX_REMOTE_CONTROL_SERVICE,
+    RESET_WATCH_TIMER,
+)
 
 APP_NAME = "codex_ping_report"
 DEFAULT_COMMAND = (

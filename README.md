@@ -152,7 +152,7 @@ Il worker si installa separatamente e non viene avviato dai timer ping esistenti
 ```bash
 uv run python -m codex_account_monitor.cli.resets list
 uv run python -m codex_account_monitor.cli.resets --dry-run simulate
-uv run python -m codex_account_monitor.installers.install_systemd_reset_watch --dry-run
+uv run python -m codex_account_monitor.installers.systemd reset-watch --dry-run
 ```
 
 `list` legge l'account e registra riferimenti locali; `simulate`/`--dry-run` non
@@ -170,19 +170,19 @@ consecutivo, evitando notifiche duplicate nella stessa sequenza.
 Anteprima:
 
 ```bash
-uv run python -m codex_account_monitor.installers.install_systemd_ping_timer --dry-run
+uv run python -m codex_account_monitor.installers.systemd ping --dry-run
 ```
 
 Installa, abilita e avvia i ping alle 08:00, 13:05 e 18:10:
 
 ```bash
-uv run python -m codex_account_monitor.installers.install_systemd_ping_timer
+uv run python -m codex_account_monitor.installers.systemd ping
 ```
 
 Per un env file fuori dal clone:
 
 ```bash
-uv run python -m codex_account_monitor.installers.install_systemd_ping_timer --env-file "/path/con spazi/codex.env"
+uv run python -m codex_account_monitor.installers.systemd ping --env-file "/path/con spazi/codex.env"
 ```
 
 Comandi operativi:
@@ -216,13 +216,13 @@ serve solo a inizializzare lo stato e non consuma una chiamata `codex exec`.
 Anteprima senza modificare il sistema:
 
 ```bash
-uv run python -m codex_account_monitor.installers.install_systemd_weekly_watch --dry-run
+uv run python -m codex_account_monitor.installers.systemd weekly-watch --dry-run
 ```
 
 Installazione, abilitazione e avvio:
 
 ```bash
-uv run python -m codex_account_monitor.installers.install_systemd_weekly_watch
+uv run python -m codex_account_monitor.installers.systemd weekly-watch
 ```
 
 Verifica e log:
@@ -384,19 +384,19 @@ caricare `.env` dalla root del clone.
 Anteprima della unit generata:
 
 ```bash
-uv run python -m codex_account_monitor.installers.install_systemd_user --dry-run
+uv run python -m codex_account_monitor.installers.systemd listener --dry-run
 ```
 
 Installa, abilita e avvia il servizio:
 
 ```bash
-uv run python -m codex_account_monitor.installers.install_systemd_user
+uv run python -m codex_account_monitor.installers.systemd listener
 ```
 
 Installa e abilita senza avviare subito:
 
 ```bash
-uv run python -m codex_account_monitor.installers.install_systemd_user --no-start
+uv run python -m codex_account_monitor.installers.systemd listener --no-start
 ```
 
 Comandi utili:
@@ -423,13 +423,13 @@ Se `systemctl --user` non trova il bus utente in una sessione SSH minimale, rien
 Anteprima della unit:
 
 ```bash
-uv run python -m codex_account_monitor.installers.install_codex_remote_control_systemd_user --dry-run
+uv run python -m codex_account_monitor.installers.systemd remote-control --dry-run
 ```
 
 Installa, abilita e avvia:
 
 ```bash
-uv run python -m codex_account_monitor.installers.install_codex_remote_control_systemd_user
+uv run python -m codex_account_monitor.installers.systemd remote-control
 ```
 
 La unit usa `Restart=on-failure`: se il processo crasha viene riavviato, ma non fa restart periodici. Se la macchina sparisce dall'app ChatGPT mentre il processo risulta ancora vivo, riavvia manualmente il servizio.
@@ -511,8 +511,19 @@ docs/                    # Documentazione operativa e verifiche di pubblicazione
 I comandi principali sono `uv run python -m codex_account_monitor`,
 `uv run python -m codex_account_monitor.cli.resets` e
 `uv run python -m codex_account_monitor.cli.weekly_watch`.
-Gli installer si eseguono con
-`uv run python -m codex_account_monitor.installers.<nome_modulo>`.
+L'installer systemd è unico:
+
+```bash
+uv run python -m codex_account_monitor.installers.systemd --help
+uv run python -m codex_account_monitor.installers.systemd ping --dry-run
+```
+
+I sottocomandi sono `listener`, `ping`, `weekly-watch`, `reset-watch` e
+`remote-control`. Ognuno supporta `--dry-run` e `--no-start`. Per esempio,
+`systemd ping` sostituisce il precedente modulo `install_systemd_ping_timer`;
+i vecchi moduli installer sono stati rimossi. Nomi delle unit, intervalli,
+timeout e policy restano invariati. Cron conserva il proprio comando
+`uv run python -m codex_account_monitor.installers.install_cron`.
 
 I tre script `codex_ping_report.py`, `codex_resets.py` e `codex_weekly_watch.py`
 in root delegano alle CLI del package. Mantengono funzionanti i comandi e i

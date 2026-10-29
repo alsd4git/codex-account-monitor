@@ -9,19 +9,17 @@ from pathlib import Path
 from unittest import mock
 
 from codex_account_monitor import systemd_utils
-from codex_account_monitor.installers import (
-    install_codex_remote_control_systemd_user as remote_installer,
-)
 from codex_account_monitor.installers import install_cron as cron_installer
-from codex_account_monitor.installers import install_systemd_ping_timer as timer_installer
-from codex_account_monitor.installers import install_systemd_user as systemd_installer
-from codex_account_monitor.installers import install_systemd_weekly_watch as weekly_installer
+from codex_account_monitor.installers import systemd as installer
 
 
 class CronInstallerTest(unittest.TestCase):
     def test_ping_installers_share_three_default_times(self) -> None:
         self.assertEqual(cron_installer.DEFAULT_TIMES, ("08:00", "13:05", "18:10"))
-        self.assertEqual(timer_installer.DEFAULT_TIMES, cron_installer.DEFAULT_TIMES)
+        args = installer.parse_args(["ping"])
+        timer = installer.build_units(args)[args.timer_name]
+        for time in cron_installer.DEFAULT_TIMES:
+            self.assertIn(f"OnCalendar=*-*-* {time}:00", timer)
 
     def test_build_block_quotes_every_shell_path(self) -> None:
         with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
@@ -137,169 +135,163 @@ class SystemdInstallerTest(unittest.TestCase):
 
     def test_listener_unit_quotes_paths(self) -> None:
         with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
-            with mock.patch.object(systemd_installer, "PROJECT_ROOT", Path(directory)):
-                unit = systemd_installer.unit_text("/opt/uv tools/uv")
-
+            with mock.patch.object(installer, "PROJECT_ROOT", Path(directory)):
+                args = installer.parse_args(["listener", "--uv-bin", "/opt/uv tools/uv"])
+                unit = installer.build_units(args)[args.service_name]
             self.assertIn(
-                "WorkingDirectory=" + str(Path(directory).resolve()).replace(" ", "\\x20"),
-                unit,
+                "WorkingDirectory=" + str(Path(directory).resolve()).replace(" ", "\\x20"), unit
             )
-            self.assertIn('ExecStart="/opt/uv tools/uv" run', unit)
             self.assertIn(
-                "python -m codex_account_monitor --listen",
-                unit,
+                'ExecStart="/opt/uv tools/uv" run python -m codex_account_monitor --listen', unit
             )
 
     def test_listener_unit_uses_systemd_escaping_not_shell_escaping(self) -> None:
-        unit = systemd_installer.unit_text('/opt/uv "quoted"/owner\'s/%stable/uv')
-
-        self.assertIn(
-            'ExecStart="/opt/uv \\"quoted\\"/owner\'s/%%stable/uv" run',
-            unit,
+        args = installer.parse_args(
+            ["listener", "--uv-bin", '/opt/uv "quoted"/owner\'s/%stable/uv']
         )
+        unit = installer.build_units(args)[args.service_name]
+        self.assertIn('ExecStart="/opt/uv \\"quoted\\"/owner\'s/%%stable/uv" run', unit)
         self.assertNotIn("'\\\"'\\\"'", unit)
 
-    def test_listener_install_targets_temporary_home(self) -> None:
-        args = argparse.Namespace(
-            uv_bin="/usr/bin/uv",
-            service_name="test-listener.service",
-            no_start=False,
-            dry_run=False,
+    def test_all_jobs_install_expected_units_in_temporary_home(self) -> None:
+        for name, job in installer.JOBS.items():
+            for no_start in (False, True):
+                with (
+                    self.subTest(job=name, no_start=no_start),
+                    tempfile.TemporaryDirectory() as home,
+                    mock.patch.object(Path, "home", return_value=Path(home)),
+                    mock.patch.object(systemd_utils, "run_systemctl") as systemctl,
+                    mock.patch.object(installer, "remove_managed_cron") as remove_cron,
+                    mock.patch("builtins.print"),
+                ):
+                    argv = [name] + (["--no-start"] if no_start else [])
+                    self.assertEqual(installer.main(argv), 0)
+                    unit_dir = Path(home) / ".config/systemd/user"
+                    self.assertEqual(
+                        {p.name for p in unit_dir.iterdir()},
+                        {job.service, job.timer} if job.timer else {job.service},
+                    )
+                    enabled = job.timer or job.service
+                    expected = [mock.call("daemon-reload"), mock.call("enable", enabled)]
+                    if not no_start:
+                        expected.append(mock.call("restart", enabled))
+                    self.assertEqual(systemctl.call_args_list, expected)
+                    self.assertEqual(remove_cron.call_count, int(name == "ping"))
+
+    def test_every_job_dry_run_never_installs_or_changes_cron(self) -> None:
+        for name in installer.JOBS:
+            with (
+                self.subTest(job=name),
+                mock.patch.object(systemd_utils, "install_user_units") as install,
+                mock.patch.object(installer, "remove_managed_cron") as remove_cron,
+                mock.patch("builtins.print") as output,
+            ):
+                self.assertEqual(installer.main([name, "--dry-run"]), 0)
+                install.assert_not_called()
+                remove_cron.assert_not_called()
+                self.assertTrue(output.called)
+
+    def test_invalid_names_and_times_fail_before_installation(self) -> None:
+        cases = (
+            ["listener", "--service-name", "../escape.service"],
+            ["ping", "--timer-name", "../escape.timer"],
+            ["listener", "--service-name", "a.service\nExecStart=unsafe"],
+            ["ping", "--service-name", "wrong.timer"],
+            ["ping", "--time", "25:00"],
+            ["listener", "--uv-bin", " "],
         )
-        with (
-            tempfile.TemporaryDirectory() as home,
-            mock.patch.object(systemd_installer, "parse_args", return_value=args),
-            mock.patch.object(Path, "home", return_value=Path(home)),
-            mock.patch.object(systemd_installer, "run_systemctl") as systemctl,
+        for argv in cases:
+            with (
+                self.subTest(argv=argv),
+                mock.patch.object(systemd_utils, "install_user_units") as install,
+                mock.patch.object(installer, "remove_managed_cron") as remove_cron,
+            ):
+                with self.assertRaises((ValueError, argparse.ArgumentTypeError)):
+                    installer.main(argv)
+                install.assert_not_called()
+                remove_cron.assert_not_called()
+
+    def test_remote_control_keeps_foreground_and_restart_settings(self) -> None:
+        args = installer.parse_args(["remote-control"])
+        unit = installer.build_units(args)[args.service_name]
+        for setting in (
+            "Type=simple",
+            "exec codex remote-control --no-daemon",
+            "Restart=on-failure",
+            "StartLimitIntervalSec=300",
+            "KillSignal=SIGINT",
+            "TimeoutStopSec=20",
         ):
-            self.assertEqual(systemd_installer.main(), 0)
-            unit = Path(home) / ".config/systemd/user/test-listener.service"
-            self.assertTrue(unit.is_file())
-        self.assertEqual(
-            systemctl.call_args_list,
+            self.assertIn(setting, unit)
+        self.assertNotIn("WorkingDirectory=", unit)
+
+    def test_ping_schedule_env_and_custom_unit_names(self) -> None:
+        args = installer.parse_args(
             [
-                mock.call("daemon-reload"),
-                mock.call("enable", args.service_name),
-                mock.call("restart", args.service_name),
-            ],
+                "ping",
+                "--uv-bin",
+                "/opt/uv tools/uv",
+                "--service-name",
+                "test-ping.service",
+                "--timer-name",
+                "test-ping.timer",
+                "--time",
+                "08:00",
+                "--time",
+                "13:05",
+                "--time",
+                "18:10",
+                "--env-file",
+                "/tmp/codex ping.env",
+            ]
         )
-
-    def test_remote_control_no_start_does_not_restart(self) -> None:
-        args = argparse.Namespace(service_name="test-remote.service", no_start=True, dry_run=False)
-        with (
-            tempfile.TemporaryDirectory() as home,
-            mock.patch.object(remote_installer, "parse_args", return_value=args),
-            mock.patch.object(Path, "home", return_value=Path(home)),
-            mock.patch.object(remote_installer, "run_systemctl") as systemctl,
-        ):
-            self.assertEqual(remote_installer.main(), 0)
-            unit = Path(home) / ".config/systemd/user/test-remote.service"
-            self.assertTrue(unit.is_file())
-        self.assertEqual(
-            systemctl.call_args_list,
-            [mock.call("daemon-reload"), mock.call("enable", args.service_name)],
-        )
-
-    def test_remote_control_unit_keeps_codex_in_foreground(self) -> None:
-        unit = remote_installer.unit_text()
-
-        self.assertIn("Type=simple", unit)
-        self.assertIn("exec codex remote-control --no-daemon", unit)
-        self.assertIn("Restart=on-failure", unit)
-
-    def test_ping_timer_unit_uses_expected_schedule_and_quotes_paths(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
-            with mock.patch.object(timer_installer, "PROJECT_ROOT", Path(directory)):
-                service, timer = timer_installer.unit_text(
-                    "/opt/uv tools/uv",
-                    "test-ping.service",
-                    "test-ping.timer",
-                    ["08:00", "13:05", "18:10"],
-                    "/tmp/codex ping.env",
-                )
-
+        units = installer.build_units(args)
+        service, timer = units[args.service_name], units[args.timer_name]
         self.assertIn('ExecStart="/opt/uv tools/uv" run', service)
         self.assertIn("python -m codex_account_monitor --scheduled", service)
         self.assertIn('Environment="CODEX_PING_ENV_FILE=/tmp/codex ping.env"', service)
-        self.assertIn("OnCalendar=*-*-* 08:00:00", timer)
-        self.assertIn("OnCalendar=*-*-* 13:05:00", timer)
-        self.assertIn("OnCalendar=*-*-* 18:10:00", timer)
+        for time in ("08:00", "13:05", "18:10"):
+            self.assertIn(f"OnCalendar=*-*-* {time}:00", timer)
+        self.assertIn("Unit=test-ping.service", timer)
         self.assertIn("Persistent=true", timer)
 
-    def test_ping_timer_install_removes_only_managed_cron(self) -> None:
-        args = argparse.Namespace(
-            times=["08:00"],
-            uv_bin="/usr/bin/uv",
-            service_name="test-ping.service",
-            timer_name="test-ping.timer",
-            env_file=None,
-            keep_cron=False,
-            no_start=False,
-            dry_run=False,
+    def test_ping_can_keep_managed_cron(self) -> None:
+        with (
+            mock.patch.object(systemd_utils, "install_user_units", return_value={}),
+            mock.patch.object(installer, "remove_managed_cron") as remove_cron,
+            mock.patch("builtins.print"),
+        ):
+            self.assertEqual(installer.main(["ping", "--keep-cron"]), 0)
+        remove_cron.assert_not_called()
+
+    def test_cron_migration_preserves_unrelated_entries(self) -> None:
+        old = "MAILTO=ops@example.invalid\n" + cron_installer.build_block(
+            ["08:00"], "/tools/uv", "/tmp/codex_ping.cron.log"
         )
         with (
-            tempfile.TemporaryDirectory() as home,
-            mock.patch.object(timer_installer, "parse_args", return_value=args),
-            mock.patch.object(Path, "home", return_value=Path(home)),
-            mock.patch.object(timer_installer, "run_systemctl") as systemctl,
-            mock.patch.object(timer_installer, "remove_managed_cron") as remove_cron,
+            mock.patch.object(cron_installer, "current_crontab", return_value=old),
+            mock.patch.object(cron_installer, "install_crontab") as install,
         ):
-            self.assertEqual(timer_installer.main(), 0)
-            self.assertTrue((Path(home) / ".config/systemd/user/test-ping.service").is_file())
-            self.assertTrue((Path(home) / ".config/systemd/user/test-ping.timer").is_file())
-        remove_cron.assert_called_once()
-        self.assertEqual(
-            systemctl.call_args_list,
-            [
-                mock.call("daemon-reload"),
-                mock.call("enable", args.timer_name),
-                mock.call("restart", args.timer_name),
-            ],
-        )
+            installer.remove_managed_cron()
+        install.assert_called_once_with("MAILTO=ops@example.invalid\n")
 
-    def test_weekly_watch_unit_uses_five_minute_calendar_and_quotes_paths(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="codex ping ") as directory:
-            with mock.patch.object(weekly_installer, "PROJECT_ROOT", Path(directory)):
-                service, timer = weekly_installer.unit_text(
-                    "/opt/uv tools/uv",
-                    "test-weekly.service",
-                    "test-weekly.timer",
-                    "/tmp/codex ping.env",
-                )
-
-        self.assertIn('ExecStart="/opt/uv tools/uv" run', service)
-        self.assertIn("python -m codex_account_monitor.cli.weekly_watch", service)
-        self.assertIn('Environment="CODEX_PING_ENV_FILE=/tmp/codex ping.env"', service)
-        self.assertIn("OnCalendar=*-*-* *:00/5:00", timer)
-        self.assertIn("Persistent=true", timer)
-        self.assertIn("AccuracySec=30s", timer)
-
-    def test_weekly_watch_install_targets_temporary_home(self) -> None:
-        args = argparse.Namespace(
-            uv_bin="/usr/bin/uv",
-            service_name="test-weekly.service",
-            timer_name="test-weekly.timer",
-            env_file=None,
-            no_start=False,
-            dry_run=False,
+    def test_watchers_preserve_intervals_timeouts_and_reset_permissions(self) -> None:
+        cases = (
+            ("weekly-watch", "*-*-* *:00/5:00", "30s", "2min"),
+            ("reset-watch", "*-*-* *:*:00,30", "1s", "4min"),
         )
-        with (
-            tempfile.TemporaryDirectory() as home,
-            mock.patch.object(weekly_installer, "parse_args", return_value=args),
-            mock.patch.object(Path, "home", return_value=Path(home)),
-            mock.patch.object(weekly_installer, "run_systemctl") as systemctl,
-        ):
-            self.assertEqual(weekly_installer.main(), 0)
-            self.assertTrue((Path(home) / ".config/systemd/user/test-weekly.service").is_file())
-            self.assertTrue((Path(home) / ".config/systemd/user/test-weekly.timer").is_file())
-        self.assertEqual(
-            systemctl.call_args_list,
-            [
-                mock.call("daemon-reload"),
-                mock.call("enable", args.timer_name),
-                mock.call("restart", args.timer_name),
-            ],
-        )
+        for name, calendar, accuracy, timeout in cases:
+            with self.subTest(job=name):
+                args = installer.parse_args([name, "--env-file", "/env with spaces/.env"])
+                units = installer.build_units(args)
+                service, timer = units[args.service_name], units[args.timer_name]
+                self.assertIn(f"OnCalendar={calendar}", timer)
+                self.assertIn(f"AccuracySec={accuracy}", timer)
+                self.assertIn(f"TimeoutStartSec={timeout}", service)
+                self.assertIn('Environment="CODEX_PING_ENV_FILE=/env with spaces/.env"', service)
+                if name == "reset-watch":
+                    self.assertIn("UMask=0077", service)
+                    self.assertIn("python -m codex_account_monitor.cli.resets tick", service)
 
 
 if __name__ == "__main__":

@@ -22,11 +22,7 @@ class EntrypointTest(unittest.TestCase):
             "codex_account_monitor.cli.resets",
             "codex_account_monitor.cli.weekly_watch",
             "codex_account_monitor.installers.install_cron",
-            "codex_account_monitor.installers.install_systemd_user",
-            "codex_account_monitor.installers.install_systemd_ping_timer",
-            "codex_account_monitor.installers.install_systemd_reset_watch",
-            "codex_account_monitor.installers.install_systemd_weekly_watch",
-            "codex_account_monitor.installers.install_codex_remote_control_systemd_user",
+            "codex_account_monitor.installers.systemd",
         )
         with tempfile.TemporaryDirectory() as directory:
             env = {**os.environ, "CODEX_PING_ENV_FILE": str(Path(directory) / "absent.env")}

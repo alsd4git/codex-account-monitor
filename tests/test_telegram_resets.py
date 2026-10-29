@@ -9,7 +9,6 @@ from unittest import mock
 from telegram_bot_core import TelegramAccessPolicy, TelegramApiError
 
 from codex_account_monitor import telegram_resets
-from codex_account_monitor.installers import install_systemd_reset_watch
 from codex_account_monitor.reset_policy import keyboard
 
 
@@ -96,23 +95,6 @@ class TelegramResetTest(unittest.TestCase):
         for row in keyboard(self.card)["inline_keyboard"]:
             for button in row:
                 self.assertLessEqual(len(button["callback_data"].encode()), 64)
-
-    def test_reset_worker_is_separate_and_dry_run_never_installs(self):
-        service, timer = install_systemd_reset_watch.unit_text(
-            "/tools with spaces/uv", "/env with spaces/.env"
-        )
-        self.assertIn("python -m codex_account_monitor.cli.resets tick", service)
-        self.assertIn("UMask=0077", service)
-        self.assertIn("OnCalendar=*-*-* *:*:00,30", timer)
-        with (
-            mock.patch("sys.argv", ["installer", "--dry-run"]),
-            mock.patch.object(
-                install_systemd_reset_watch.systemd_utils, "install_user_units"
-            ) as install,
-            mock.patch("builtins.print"),
-        ):
-            self.assertEqual(install_systemd_reset_watch.main(), 0)
-        install.assert_not_called()
 
 
 if __name__ == "__main__":

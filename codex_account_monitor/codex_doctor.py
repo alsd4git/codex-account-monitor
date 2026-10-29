@@ -14,13 +14,15 @@ from codex_account_monitor.codex_status import (
     call_codex_app_server,
     resolve_codex_binary_with_warning,
 )
+from codex_account_monitor.systemd_utils import (
+    CODEX_PING_BOT_SERVICE,
+    CODEX_PING_SERVICE,
+    CODEX_PING_TIMER,
+    CODEX_REMOTE_CONTROL_SERVICE,
+    CODEX_WEEKLY_WATCH_SERVICE,
+    CODEX_WEEKLY_WATCH_TIMER,
+)
 
-CODEX_PING_BOT_SERVICE = "codex-ping-bot.service"
-CODEX_PING_SERVICE = "codex-ping.service"
-CODEX_PING_TIMER = "codex-ping.timer"
-CODEX_WEEKLY_WATCH_SERVICE = "codex-weekly-watch.service"
-CODEX_WEEKLY_WATCH_TIMER = "codex-weekly-watch.timer"
-CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
 ONESHOT_SERVICE_TIMERS = {
     CODEX_PING_SERVICE: CODEX_PING_TIMER,
     CODEX_WEEKLY_WATCH_SERVICE: CODEX_WEEKLY_WATCH_TIMER,

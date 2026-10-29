@@ -8,6 +8,15 @@ from pathlib import Path
 
 SystemctlRunner = Callable[..., None]
 
+CODEX_PING_BOT_SERVICE = "codex-ping-bot.service"
+CODEX_PING_SERVICE = "codex-ping.service"
+CODEX_PING_TIMER = "codex-ping.timer"
+CODEX_WEEKLY_WATCH_SERVICE = "codex-weekly-watch.service"
+CODEX_WEEKLY_WATCH_TIMER = "codex-weekly-watch.timer"
+CODEX_REMOTE_CONTROL_SERVICE = "codex-remote-control.service"
+RESET_WATCH_SERVICE = "codex-reset-watch.service"
+RESET_WATCH_TIMER = "codex-reset-watch.timer"
+
 
 def service_dir() -> Path:
     return Path.home() / ".config" / "systemd" / "user"
