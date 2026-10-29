@@ -14,6 +14,14 @@ import telegram_client
 
 
 class TelegramClientTest(unittest.TestCase):
+    def test_keyboard_is_attached_only_to_last_split_message(self):
+        markup = {"inline_keyboard": [[{"text": "Use", "callback_data": "synthetic"}]]}
+        with mock.patch.object(telegram_client, "post_json", return_value={"ok": True}) as post:
+            telegram_client.send_message("token", "1", "x" * 5000, reply_markup=markup)
+        self.assertEqual(post.call_count, 2)
+        self.assertNotIn("reply_markup", post.call_args_list[0].args[2])
+        self.assertEqual(post.call_args_list[1].args[2]["reply_markup"], markup)
+
     def test_send_message_splits_long_text_without_losing_content(self) -> None:
         text = "x" * (telegram_client.MAX_MESSAGE_CHARACTERS + 17)
         with mock.patch.object(

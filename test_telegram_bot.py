@@ -37,6 +37,18 @@ def handlers(**overrides):
 
 
 class TelegramBotTest(unittest.TestCase):
+    def test_resets_text_command_routes_to_same_adapter(self):
+        policy = TelegramAccessPolicy(frozenset({1}), frozenset({10}))
+        args = mock.Mock(telegram_token="TOKEN")
+        with mock.patch.object(telegram_bot.telegram_resets, "handle_command") as handle:
+            telegram_bot.handle_telegram_message(
+                args,
+                {"from": {"id": 1}, "chat": {"id": 10}, "text": "/resets skip abc"},
+                policy,
+                handlers(),
+            )
+        handle.assert_called_once_with(args, 10, ("skip", "abc"))
+
     def test_listener_lock_uses_runtime_directory_and_releases(self) -> None:
         with (
             tempfile.TemporaryDirectory() as runtime_dir,
@@ -68,7 +80,7 @@ class TelegramBotTest(unittest.TestCase):
     def test_command_registry_only_publishes_canonical_commands(self) -> None:
         self.assertEqual(
             [item["command"] for item in telegram_bot.TELEGRAM_COMMANDS],
-            ["status", "credits", "ping", "services", "remote", "help"],
+            ["status", "credits", "resets", "ping", "services", "remote", "help"],
         )
 
     def test_resolve_command_supports_arguments_suffixes_and_legacy_aliases(self) -> None:
@@ -238,6 +250,22 @@ class TelegramBotTest(unittest.TestCase):
 
 
 class TelegramPollingTest(unittest.TestCase):
+    def test_startup_drain_processes_callback_cancellations(self):
+        query = {"id": "synthetic-callback", "data": "synthetic"}
+        with (
+            mock.patch.object(
+                telegram_client,
+                "get_updates",
+                side_effect=[[{"update_id": 7, "callback_query": query}], []],
+            ),
+            mock.patch.object(telegram_bot.telegram_resets, "handle_callback") as handle,
+        ):
+            telegram_bot.run_telegram_listener_unlocked(
+                self.listener_args(telegram_replay_updates=False, listen_once=True), handlers()
+            )
+        self.assertEqual(handle.call_count, 1)
+        self.assertEqual(handle.call_args.args[1], query)
+
     def listener_args(self, **overrides):
         values = {
             "telegram_token": "TOKEN",

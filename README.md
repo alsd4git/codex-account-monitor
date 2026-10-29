@@ -140,6 +140,24 @@ Nota operativa:
 - `CODEX_PING_LOG_RETENTION_DAYS=14` elimina i log temporanei retained piu' vecchi; `0` disabilita la retention.
 - `CODEX_RESET_CREDIT_WARN_DAYS` controlla l'alert quando un reset manuale disponibile e' vicino alla scadenza; usa `0` per disabilitarlo.
 
+## Reset in scadenza
+
+Per gli earned reset disponibili, oltre alla lettura nei report e' disponibile
+la [gestione delle scadenze](docs/RESET_AUTOMATION.md) con CLI e pulsanti Telegram.
+La policy predefinita e' **automatica**: avviso circa 30 minuti prima, consumo
+circa 5 minuti prima. Override per reset e account prevalgono sul default.
+Il worker si installa separatamente e non viene avviato dai timer ping esistenti.
+
+```bash
+uv run codex_resets.py list
+uv run codex_resets.py --dry-run simulate
+uv run install_systemd_reset_watch.py --dry-run
+```
+
+`list` legge l'account e registra riferimenti locali; `simulate`/`--dry-run` non
+consumano reset, non inviano notifiche e non modificano lo stato dei reset.
+Questo `--dry-run` ha un significato diverso da quello del report ping.
+
 ## Ping programmati
 
 Il timer systemd e' la soluzione canonica: conserva i log in `journalctl`, puo'
@@ -289,6 +307,7 @@ Comandi canonici:
 
 - `/status [full]` legge login, crediti, reset manuali e limiti senza aprire la finestra 5h.
 - `/credits [full]` legge saldo, allowance individuale e reset manuali; `full` aggiunge il dettaglio completo dei reset.
+- `/resets` mostra policy e pulsanti per usare, escludere o programmare i reset; [sintassi completa](docs/RESET_AUTOMATION.md).
 - `/ping [full]` esegue il ping reale e verifica la transizione osservata della finestra 5h.
 - `/services [diag]` mostra i servizi systemd, incluso Kittylitter e T3; `diag` aggiunge timer, lingering, streak errori e probe Kittylitter/T3.
 - Il probe Kittylitter prova il collegamento Iroh con timeout. I probe T3 verificano servizio systemd, endpoint locale dell'ambiente e health globale del relay; non provano la raggiungibilita' end-to-end del tunnel autenticato.
@@ -324,6 +343,16 @@ uv run --locked codex_ping_report.py --sync-telegram-commands
 
 Il comando usa `TELEGRAM_BOT_TOKEN`, non avvia né il report né il listener ed è idempotente. In alternativa, puoi impostare manualmente gli stessi comandi in BotFather con `/mybots` → *Edit Bot* → *Edit Commands*.
 
+```text
+status - Legge login, crediti e limiti
+credits - Legge crediti e reset manuali
+resets - Gestisce reset e policy automatiche
+ping - Esegue il ping Codex
+services - Mostra servizi e diagnostica
+remote - Gestisce Codex remote-control
+help - Mostra la guida ai comandi
+```
+
 Il listener usa long polling `getUpdates`: non blocca `sendMessage`, quindi timer e run manuali possono continuare a spedire messaggi. Un lock locale impedisce due listener sullo stesso host; un secondo lock evita `codex exec` concorrenti tra timer, `/ping` e invocazioni manuali. Evita comunque di avviare un webhook o un listener su un secondo host con lo stesso bot.
 Gli invii Telegram usano fino a tre tentativi per errori transitori di rete,
 rate limit 429 e server 5xx; errori 400/403, richieste non valide e problemi
@@ -336,8 +365,8 @@ Telegram di 4096 caratteri vengono divisi automaticamente senza perdere
 contenuto. Anche il polling `getUpdates` rispetta `retry_after` sui 429
 strutturati (minimo 5 secondi, attese lunghe suddivise in intervalli fino
 a 300 secondi); il semplice `--listen-once` non rimane in attesa dopo un errore.
-Le callback e inline keyboard del core restano disabilitate:
-il listener continua a ricevere soltanto gli aggiornamenti di tipo `message`.
+Il listener riceve `message` e `callback_query`; i callback dei reset rispettano
+le stesse allowlist dei comandi e la revisione/account del reset.
 Per una prova veloce:
 
 ```bash
@@ -428,7 +457,8 @@ Questo evita di fissare il path npm assoluto del binario, quindi resta piu' robu
 Questo progetto non e' un prodotto ufficiale OpenAI. Le forme dei payload RPC,
 i crediti individuali e l'endpoint dei reset possono cambiare tra versioni o
 piani. L'endpoint ChatGPT dei reset e' un'integrazione non documentata come API
-pubblica; viene letto in best-effort. Non viene eseguito alcun reset manuale.
+pubblica; viene letto in best-effort. I report non consumano reset; il gestore
+dedicato puo' consumarli secondo le policy descritte sopra.
 La sintassi del CLI puo' essere verificata con `codex exec --help`; la presenza
 del modello e la contabilizzazione dell'usage richiedono un account compatibile.
 
@@ -443,7 +473,9 @@ Quando presente, `individualLimit` espone l'allowance numerica: totale, utilizza
 residuo calcolato e prossimo reset. Il report mostra questi valori separatamente
 dai reset manuali e dalle finestre 5h/settimanale.
 
-I reset manuali settimanali non sono esposti dal protocollo `codex app-server` della versione testata. Lo script li legge quindi in modo best-effort dall'endpoint ChatGPT usato dalla desktop app:
+I reset manuali sono letti prima dal campo RPC `rateLimitResetCredits`, quando
+disponibile. Solo per i report, se il campo manca, resta la lettura best-effort
+dall'endpoint ChatGPT usato dalla desktop app:
 
 ```text
 https://chatgpt.com/backend-api/wham/rate-limit-reset-credits
