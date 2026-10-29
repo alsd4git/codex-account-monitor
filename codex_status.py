@@ -213,6 +213,15 @@ def json_rpc_request(
     return payload
 
 
+def rpc_result_payload(response: dict[str, Any]) -> dict[str, Any] | None:
+    """Normalize the supported result envelope for reads and mutation preflight."""
+    result = response.get("result")
+    if response.get("error") or not isinstance(result, dict):
+        return None
+    value = result.get("data", result)
+    return value if isinstance(value, dict) else None
+
+
 def load_codex_auth_tokens() -> dict[str, str]:
     auth_path = Path(os.environ.get("CODEX_AUTH_FILE", str(Path.home() / ".codex" / "auth.json")))
     auth = json.loads(auth_path.read_text(encoding="utf-8"))
@@ -444,11 +453,14 @@ def call_codex_app_server(
         send(json_rpc_request(rate_limits_method or "account/rateLimits/read", 3, {}))
         read_until({2, 3}, time.time() + timeout)
         if consume is not None:
-            account_result = responses.get(2, {}).get("result", {})
-            rate_result = responses.get(3, {}).get("result", {})
-            if (account_result.get("account") or {}).get("type") != "chatgpt" or rate_result.get(
-                "accountId"
-            ) != expected_account_id:
+            account_result = rpc_result_payload(responses.get(2, {})) or {}
+            rate_result = rpc_result_payload(responses.get(3, {})) or {}
+            account = account_result.get("account")
+            if (
+                not isinstance(account, dict)
+                or account.get("type") != "chatgpt"
+                or rate_result.get("accountId") != expected_account_id
+            ):
                 raise RuntimeError(
                     "Account changed or ChatGPT authentication unavailable; reset cancelled"
                 )
@@ -579,11 +591,11 @@ def build_account_snapshot(rpc_payload: dict[str, Any]) -> CodexAccountSnapshot:
     rate_result = rate_response.get("result")
     compatibility_warnings: list[str] = []
     if isinstance(account_result, dict) and isinstance(account_result.get("data"), dict):
-        account_result = account_result["data"]
         compatibility_warnings.append("account/read result used the data envelope")
     if isinstance(rate_result, dict) and isinstance(rate_result.get("data"), dict):
-        rate_result = rate_result["data"]
         compatibility_warnings.append("rate-limits result used the data envelope")
+    account_result = rpc_result_payload(account_response)
+    rate_result = rpc_result_payload(rate_response)
     account = account_result.get("account") if isinstance(account_result, dict) else None
     requires_auth_value = None
     if isinstance(account_result, dict):

@@ -61,13 +61,10 @@ def quota_summary(snapshot: dict) -> str:
 
 def rpc_result(payload: dict, request_id: int) -> dict:
     response = payload.get("responses", {}).get(request_id, {})
-    result = response.get("result")
-    if response.get("error") or not isinstance(result, dict):
+    result = codex_status.rpc_result_payload(response)
+    if result is None:
         raise RuntimeError("Codex RPC unavailable; no new reset can be authorized")
-    value = result.get("data", result)
-    if not isinstance(value, dict):
-        raise RuntimeError("Codex RPC returned an unexpected payload")
-    return value
+    return result
 
 
 class CodexResetBackend:

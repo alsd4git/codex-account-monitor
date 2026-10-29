@@ -72,6 +72,44 @@ class FakeProcess:
 
 
 class CodexStatusTest(unittest.TestCase):
+    def test_consume_preflight_accepts_supported_data_envelopes(self):
+        for wrapped in ((2,), (3,), (2, 3, 5)):
+            with self.subTest(wrapped=wrapped):
+                process = self.reset_process()
+                rows = [json.loads(line) for line in process.stdout.getvalue().splitlines()]
+                for row in rows:
+                    if row["id"] in wrapped:
+                        row["result"] = {"data": row["result"]}
+                process.stdout = io.StringIO("".join(json.dumps(row) + "\n" for row in rows))
+                with mock.patch.object(codex_status.subprocess, "Popen", return_value=process):
+                    result = codex_status.call_codex_app_server(
+                        1,
+                        "/synthetic/codex",
+                        consume={"creditId": "synthetic-credit", "idempotencyKey": "synthetic-key"},
+                        expected_account_id="synthetic-account",
+                    )
+                self.assertIn("account/rateLimitResetCredit/consume", process.stdin.getvalue())
+                self.assertEqual(
+                    codex_status.rpc_result_payload(result["responses"][5])["accountId"],
+                    "synthetic-account",
+                )
+
+    def test_wrapped_mismatched_account_still_blocks_consumption(self):
+        process = self.reset_process(account="different-account")
+        rows = [json.loads(line) for line in process.stdout.getvalue().splitlines()]
+        for row in rows:
+            row["result"] = {"data": row["result"]} if row["id"] in {2, 3} else row["result"]
+        process.stdout = io.StringIO("".join(json.dumps(row) + "\n" for row in rows))
+        with mock.patch.object(codex_status.subprocess, "Popen", return_value=process):
+            with self.assertRaises(RuntimeError):
+                codex_status.call_codex_app_server(
+                    1,
+                    "/synthetic/codex",
+                    consume={"creditId": "synthetic-credit", "idempotencyKey": "synthetic-key"},
+                    expected_account_id="synthetic-account",
+                )
+        self.assertNotIn("account/rateLimitResetCredit/consume", process.stdin.getvalue())
+
     def test_rpc_reset_credits_prefer_rpc_over_legacy_http(self) -> None:
         payload = {
             "availableCount": 2,
