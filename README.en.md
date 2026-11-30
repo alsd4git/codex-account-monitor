@@ -176,8 +176,8 @@ uv run ruff check .
 uv run python -m unittest discover -v
 ```
 
-Tests use mocked Codex and Telegram responses. For the full existing operational
-guide, compatibility aliases and detailed troubleshooting, see the
-[Italian guide](README.it.md). Security reports and disclosure are described in
+Tests use mocked Codex and Telegram responses. For detailed operations,
+compatibility aliases and troubleshooting, see the
+[operational reference](docs/OPERATIONS.it.md), currently in Italian. Security reports and disclosure are described in
 [SECURITY.md](SECURITY.md); third-party licensing is in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
