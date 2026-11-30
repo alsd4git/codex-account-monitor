@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="448" viewBox="0 0 760 448" role="img" aria-labelledby="title desc">
+  <title id="title">Synthetic Codex status report</title>
+  <desc id="desc">Illustration of a Telegram-style message showing a fictional account status, usage and reset. All values are synthetic.</desc>
+  <rect width="760" height="448" rx="20" fill="#dce7e6"/>
+  <rect x="28" y="24" width="704" height="400" rx="18" fill="#1d2b3b"/>
+  <g font-family="Arial, sans-serif" fill="#f2f6fa">
+    <text x="56" y="65" font-size="22" font-weight="bold">Codex status: ok</text>
+    <text x="56" y="96" font-size="18">Login: chatgpt (team) · example account</text>
+    <text x="56" y="144" font-size="18">Crediti individuali: 750 residui · 1000 assegnati</text>
+    <text x="56" y="191" font-size="19" font-weight="bold">Reset manuali · 1 disponibile</text>
+    <text x="56" y="221" font-size="18">1. 01/06 08:00:00 CEST · ~30d</text>
+    <text x="74" y="249" font-size="18">↳ scade 01/07 08:00:00 CEST (in 10d 0h)</text>
+    <text x="56" y="297" font-size="19" font-weight="bold">5h</text>
+    <text x="56" y="326" font-size="18">20.0% usato · 80.0% residuo</text>
+    <text x="56" y="354" font-size="18">Reset: 21/06 13:00:00 CEST (in 5h 0m)</text>
+    <text x="56" y="399" font-size="13" fill="#b4c6d6">ILLUSTRATIVE ONLY · SYNTHETIC DATA</text>
+  </g>
+</svg>
