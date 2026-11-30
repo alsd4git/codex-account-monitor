@@ -25,6 +25,7 @@ from codex_account_monitor.report_format import (
     format_alert_minimal,
     format_credits_with_allowance_minimal,
     format_reset_credits_minimal,
+    format_timestamp_compact,
 )
 
 
@@ -169,8 +170,57 @@ class CodexPingHelpersTest(unittest.TestCase):
         formatted = format_reset_credits_minimal(parsed)
 
         self.assertIn("Reset manuali · 1 disponibile", formatted)
-        self.assertIn("available · grant", formatted)
-        self.assertIn("scade", formatted)
+        self.assertIn("1. ", formatted)
+        self.assertNotIn("grant", formatted)
+        self.assertIn(" · ~30d", formatted)
+        self.assertNotIn("available ·", formatted)
+        self.assertIn("\n   ↳⌛", formatted)
+
+    def test_format_reset_credits_minimal_preserves_other_statuses(self) -> None:
+        parsed = parse_reset_credits(
+            {"available_count": 0, "credits": [{"status": "expired"}, {"status": "unknown"}]}
+        )
+
+        formatted = format_reset_credits_minimal(parsed)
+
+        self.assertIn("expired · n/a", formatted)
+        self.assertIn("unknown · n/a", formatted)
+        self.assertNotIn(" · ~", formatted)
+
+    def test_format_reset_credits_minimal_duration(self) -> None:
+        for duration, expected in ((8 * 86400 - 5, "~8d"), (3599, "~60m"), (0, None), (-1, None)):
+            with self.subTest(duration=duration):
+                parsed = parse_reset_credits(
+                    {
+                        "credits": [
+                            {
+                                "status": "available",
+                                "granted_at": 1700000000,
+                                "expires_at": 1700000000 + duration,
+                            }
+                        ]
+                    }
+                )
+                formatted = format_reset_credits_minimal(parsed)
+                if expected is None:
+                    self.assertNotIn(" · ~", formatted)
+                else:
+                    self.assertIn(f" · {expected}", formatted)
+
+    def test_format_timestamp_compact_preserves_other_years_and_timezone(self) -> None:
+        now = datetime(2026, 12, 31, 12).astimezone()
+        same_year = datetime(2026, 12, 1, 13, 14, 15).astimezone()
+        next_year = datetime(2027, 1, 1, 13, 14, 15).astimezone()
+
+        self.assertEqual(format_timestamp_compact(None, now), "n/a")
+        self.assertEqual(
+            format_timestamp_compact(int(same_year.timestamp()), now),
+            same_year.strftime("%d/%m %H:%M:%S %Z"),
+        )
+        self.assertEqual(
+            format_timestamp_compact(int(next_year.timestamp()), now),
+            next_year.strftime("%d/%m/%Y %H:%M:%S %Z"),
+        )
 
     def test_format_credits_with_allowance_minimal(self) -> None:
         limit = CodexIndividualLimit(

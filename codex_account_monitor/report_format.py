@@ -20,6 +20,14 @@ def format_timestamp(value: int | None) -> str:
     return datetime.fromtimestamp(value).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
+def format_timestamp_compact(value: int | None, now: datetime) -> str:
+    if value is None:
+        return "n/a"
+    timestamp = datetime.fromtimestamp(value).astimezone()
+    date_format = "%d/%m" if timestamp.year == now.year else "%d/%m/%Y"
+    return timestamp.strftime(f"{date_format} %H:%M:%S %Z")
+
+
 def format_duration(seconds: float) -> str:
     whole_seconds = int(round(seconds))
     prefix = "in " if whole_seconds >= 0 else "overdue by "
@@ -213,18 +221,28 @@ def format_reset_credits_minimal(reset_credits: CodexRateLimitResetCredits) -> s
         count = sum(1 for credit in reset_credits.credits if credit.status == "available")
     suffix = "disponibile" if count == 1 else "disponibili"
     lines = [f"🔁 Reset manuali · {count} {suffix}"]
+    now = datetime.now().astimezone()
     for index, credit in enumerate(reset_credits.credits, start=1):
         status = credit.status or "unknown"
-        granted = format_timestamp(credit.granted_at)
-        expires = format_timestamp(credit.expires_at)
+        granted = format_timestamp_compact(credit.granted_at, now)
+        expires = format_timestamp_compact(credit.expires_at, now)
         expires_in = ""
         if credit.expires_at is not None:
             expires_dt = datetime.fromtimestamp(credit.expires_at).astimezone()
-            expires_in = (
-                f" ({format_duration((expires_dt - datetime.now().astimezone()).total_seconds())})"
-            )
-        lines.append(f"   {index}. {status} · grant {granted}")
-        lines.append(f"      ↳ scade {expires}{expires_in}")
+            expires_in = f" ({format_duration((expires_dt - now).total_seconds())})"
+        duration_label = ""
+        if credit.granted_at is not None and credit.expires_at is not None:
+            duration = credit.expires_at - credit.granted_at
+            if duration > 0:
+                unit_seconds, unit = next(
+                    (seconds, label)
+                    for seconds, label in ((86400, "d"), (3600, "h"), (60, "m"), (1, "s"))
+                    if duration >= seconds
+                )
+                duration_label = f" · ~{int(duration / unit_seconds + 0.5)}{unit}"
+        status_label = "" if status == "available" else f"{status} · "
+        lines.append(f"{index}. {status_label}{granted}{duration_label}")
+        lines.append(f"   ↳⌛ {expires}{expires_in}")
     return "\n".join(lines)
 
 
