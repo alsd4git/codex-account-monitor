@@ -1,5 +1,7 @@
 # Codex Account Monitor: riferimento operativo
 
+Italiano | [English](OPERATIONS.en.md)
+
 Questa guida conserva i dettagli operativi e di compatibilita'. Per iniziare,
 consulta la [guida italiana](../README.it.md) o la [English guide](../README.en.md).
 

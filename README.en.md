@@ -178,6 +178,6 @@ uv run python -m unittest discover -v
 
 Tests use mocked Codex and Telegram responses. For detailed operations,
 compatibility aliases and troubleshooting, see the
-[operational reference](docs/OPERATIONS.it.md), currently in Italian. Security reports and disclosure are described in
+[operational reference](docs/OPERATIONS.en.md). Security reports and disclosure are described in
 [SECURITY.md](SECURITY.md); third-party licensing is in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
