@@ -26,7 +26,7 @@ timer. Telegram callback buttons enforce both allowlists, account binding and
 state revisions. CLI has the authority of the local OS user. Reset state contains
 private account/credit references and idempotency keys; preserve it across
 timeouts and protect it like other account state. See
-[reset automation](docs/RESET_AUTOMATION.md) for defaults and recovery semantics.
+[reset automation](docs/RESET_AUTOMATION.en.md) for defaults and recovery semantics.
 
 Read [the publication checklist](docs/PUBLICATION_SECURITY.md) and
 [the audit record](docs/PUBLICATION_AUDIT.md) before changing visibility. Passing
