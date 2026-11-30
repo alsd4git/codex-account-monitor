@@ -1,5 +1,7 @@
 # Reset in scadenza
 
+Italiano | [English](RESET_AUTOMATION.en.md)
+
 Il gestore usa gli earned reset Codex: non acquista crediti e non modifica
 l'allowance monetaria dell'utente/workspace. CLI, bot e worker condividono
 policy, stato, controlli account e consumo. Non richiede Refill e non ne include

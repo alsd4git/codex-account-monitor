@@ -68,8 +68,7 @@ installing any service.
 The separately installed reset-expiry worker **defaults to automatic use** of
 eligible earned resets near expiry. Review its policy before enabling it; it
 can consume resets without a further confirmation. It is not started merely by
-installing the ping timer. See [reset automation](docs/RESET_AUTOMATION.md)
-(Italian).
+installing the ping timer. See [reset automation](docs/RESET_AUTOMATION.en.md).
 
 ## Security and license
 

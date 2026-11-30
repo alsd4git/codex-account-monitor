@@ -158,8 +158,8 @@ uv run python -m codex_account_monitor.installers.systemd reset-watch --dry-run
 The reset CLI's `--dry-run` is distinct from the report command's flag. Real
 `use`, due worker ticks and reconciliation can consume earned resets. Use only
 one automated reset manager per account; locks do not coordinate other tools.
-See [reset automation](docs/RESET_AUTOMATION.md) for all modes, overrides,
-Telegram buttons and operational caveats (currently in Italian).
+See [reset automation](docs/RESET_AUTOMATION.en.md) for all modes, overrides,
+Telegram buttons and operational caveats.
 
 ## Compatibility and development
 

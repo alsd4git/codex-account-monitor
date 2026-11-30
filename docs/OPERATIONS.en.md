@@ -118,8 +118,8 @@ directories. The reset endpoint check is best-effort and needs local login.
 
 ## Expiring resets
 
-The separate [reset automation guide](RESET_AUTOMATION.md) documents the CLI,
-Telegram buttons, policies and overrides. That guide is currently in Italian.
+The separate [reset automation guide](RESET_AUTOMATION.en.md) documents the CLI,
+Telegram buttons, policies and overrides.
 The default policy is **automatic**: warn approximately 30 minutes before
 expiry and attempt to consume an eligible reset approximately five minutes
 before expiry. Reset and account overrides take precedence. The separately
