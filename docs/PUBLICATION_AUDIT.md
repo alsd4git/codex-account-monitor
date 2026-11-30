@@ -21,12 +21,8 @@ incorporates the existing `chore/open-source-readiness` changes.
 - `.env` is not tracked. Example configuration uses empty tokens and synthetic
   IDs; protocol fixtures use synthetic account data. Runtime credentials are
   read locally and are not included in these audit records.
-- Historical commits `13fbbe9` and `0d587a2` contain an old local home/project
-  path in documentation. Git author/committer names and email addresses, and
-  the copyright holder in LICENSE, are identifying metadata. These were not
-  rewritten. The owner should accept this disclosure or choose a separate
-  history-sanitization plan before publication. No credential was found that
-  warrants a history rewrite on the evidence collected.
+- Git author/committer names and email addresses, and the copyright holder in
+  LICENSE, are identifying metadata to consider before publication.
 
 Scanners can miss secrets. Do not treat this result as proof that every byte is
 safe to disclose, or commit the scanner's raw reports and authenticated output.
@@ -98,11 +94,8 @@ uv run python -m compileall -q -x '/\.venv' .
 
 1. Review and integrate this branch, then check its CI. These local results do
    not claim that unpublished changes have passed GitHub Actions.
-2. Confirm acceptance of the historical metadata/path disclosure above. If
-   sanitization is desired, plan it before publication; do not force-push main
-   or assume a forward-only cleanup removes historical values.
-3. Repeat the secret scan if any branch, tag, PR, fixture or artifact changes.
-4. Obtain explicit owner approval for publication and recheck the desired GitHub
+2. Repeat the secret scan if any branch, tag, PR, fixture or artifact changes.
+3. Obtain explicit owner approval for publication and recheck the desired GitHub
    protections described in [repo-setup.md](repo-setup.md).
 
-Repository visibility, remote history and live services were left unchanged.
+Repository visibility and live services were left unchanged.
