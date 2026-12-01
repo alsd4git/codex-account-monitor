@@ -14,7 +14,11 @@ package = false
 telegram-bot-core = { git = "https://github.com/alsd4git/telegram-bot-core.git", tag = "v0.2.0" }
 
 [dependency-groups]
-dev = ["ruff>=0.13,<1"]
+dev = ["coverage>=7.10.6,<8", "ruff>=0.13,<1"]
+
+[tool.coverage.run]
+branch = true
+source_pkgs = ["codex_account_monitor"]
 
 [tool.ruff]
 line-length = 100
